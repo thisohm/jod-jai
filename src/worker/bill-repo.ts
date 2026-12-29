@@ -1,0 +1,331 @@
+import { and, asc, eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { monthlyDueDates } from "./date";
+import { type TxView, txColumns } from "./repo";
+import { billOccurrences, bills, budgets, categories, reminderSends, transactions, users } from "./schema";
+
+export interface DueBill {
+  occurrenceId: string;
+  billId: string;
+  name: string;
+  amountSatang: number | null;
+  dueDate: string;
+}
+
+export interface BudgetView {
+  categoryId: string;
+  category: string;
+  limit: number;
+  spent: number;
+}
+
+export interface ReminderTarget {
+  userId: string;
+  lineUserId: string;
+  dueToday: boolean;
+  hasBills: boolean;
+}
+
+const dueColumns = {
+  occurrenceId: billOccurrences.id,
+  billId: bills.id,
+  name: bills.name,
+  amountSatang: bills.amountSatang,
+  dueDate: billOccurrences.dueDate,
+};
+
+const monthRange = (date: string) => [`${date.slice(0, 7)}-01`, `${date.slice(0, 7)}-31`] as const;
+
+// เตือนล่วงหน้า, วันครบกำหนด และเลย 1 วัน แต่ไม่เตือนในวันที่เพิ่งเพิ่มบิล
+const remindsOn = (today: string) => sql`(
+  ${billOccurrences.status} = 'open' AND ${bills.createdOn} < ${today} AND (
+    ${billOccurrences.dueDate} IN (${today}, date(${today}, '-1 day'))
+    OR ${billOccurrences.dueDate} = date(${today}, '+' || ${bills.remindBefore} || ' days')
+  )
+)`;
+
+export function createBillRepo(d1: D1Database) {
+  const db = drizzle(d1);
+
+  const openBills = (userId: string) =>
+    db
+      .select(dueColumns)
+      .from(billOccurrences)
+      .innerJoin(bills, eq(bills.id, billOccurrences.billId))
+      .where(and(eq(bills.userId, userId), eq(billOccurrences.status, "open")))
+      .orderBy(asc(billOccurrences.dueDate), asc(bills.name));
+
+  const transactionBy = async (userId: string, where: ReturnType<typeof eq>): Promise<TxView | undefined> => {
+    const [row] = await db
+      .select(txColumns)
+      .from(transactions)
+      .leftJoin(categories, eq(categories.id, transactions.categoryId))
+      .where(and(eq(transactions.userId, userId), where));
+    return row;
+  };
+
+  return {
+    /** คืน false ถ้ามีบิลชื่อนี้ที่ยังใช้อยู่ */
+    async addBill(bill: typeof bills.$inferInsert, today: string): Promise<boolean> {
+      const [existing] = await db
+        .select({ id: bills.id })
+        .from(bills)
+        .where(
+          and(
+            eq(bills.userId, bill.userId),
+            sql`lower(${bills.name}) = lower(${bill.name})`,
+            sql`(${bills.repeat} = 'monthly' OR EXISTS (
+              SELECT 1 FROM bill_occurrences o WHERE o.bill_id = ${bills.id} AND o.status = 'open'))`,
+          ),
+        );
+      if (existing) return false;
+      const dates =
+        bill.repeat === "once"
+          ? [bill.firstDueDate]
+          : monthlyDueDates(today, bill.dueDay).filter((d) => d >= bill.firstDueDate);
+      await db.batch([
+        db.insert(bills).values(bill),
+        db
+          .insert(billOccurrences)
+          .values(dates.map((dueDate) => ({ id: crypto.randomUUID(), billId: bill.id, dueDate }))),
+      ]);
+      return true;
+    },
+
+    async deleteBill(userId: string, name: string): Promise<boolean> {
+      const rows = await db
+        .delete(bills)
+        .where(and(eq(bills.userId, userId), sql`lower(${bills.name}) = lower(${name})`))
+        .returning({ id: bills.id });
+      return rows.length > 0;
+    },
+
+    /** งวดที่ค้างทั้งหมด และงวดถัดไปของแต่ละบิล */
+    async listBills(userId: string, today: string): Promise<DueBill[]> {
+      const upcoming = new Set<string>();
+      return (await openBills(userId)).filter((b) => {
+        if (b.dueDate < today) return true;
+        if (upcoming.has(b.billId)) return false;
+        upcoming.add(b.billId);
+        return true;
+      });
+    },
+
+    /** งวดเก่าที่สุดที่ยังไม่จ่ายของบิลชื่อนี้ */
+    async findOpenBill(userId: string, name: string): Promise<DueBill | undefined> {
+      return (await openBills(userId)).find((b) => b.name.toLowerCase() === name.trim().toLowerCase());
+    },
+
+    getTransactionByEvent: (userId: string, eventId: string) =>
+      transactionBy(userId, eq(transactions.webhookEventId, eventId)),
+
+    /** ปิดงวดและลงรายจ่ายใน batch เดียว กดซ้ำจะได้ "already-paid" */
+    async pay(input: {
+      userId: string;
+      occurrenceId: string;
+      amountSatang: number | null;
+      occurredOn: string;
+      eventId: string;
+      now: string;
+    }): Promise<TxView | "not-found" | "already-paid" | { needsAmount: string }> {
+      const find = async () => {
+        const [row] = await db
+          .select({ ...dueColumns, status: billOccurrences.status, categoryId: bills.categoryId })
+          .from(billOccurrences)
+          .innerJoin(bills, eq(bills.id, billOccurrences.billId))
+          .where(and(eq(billOccurrences.id, input.occurrenceId), eq(bills.userId, input.userId)));
+        return row;
+      };
+      const bill = await find();
+      if (!bill) return "not-found";
+      if (bill.status !== "open") return "already-paid";
+      const amountSatang = input.amountSatang ?? bill.amountSatang;
+      if (amountSatang === null) return { needsAmount: bill.name };
+
+      const id = crypto.randomUUID();
+      try {
+        await db.batch([
+          db.insert(transactions).values({
+            id,
+            userId: input.userId,
+            type: "expense",
+            amountSatang,
+            categoryId: bill.categoryId,
+            note: bill.name,
+            occurredOn: input.occurredOn,
+            billOccurrenceId: bill.occurrenceId,
+            webhookEventId: input.eventId,
+            createdAt: input.now,
+          }),
+          db
+            .update(billOccurrences)
+            .set({ status: "paid", paidAt: input.now })
+            .where(eq(billOccurrences.id, bill.occurrenceId)),
+        ]);
+      } catch (error) {
+        // กดพร้อมกันสองครั้ง: UNIQUE กันรายการที่สองไว้แล้ว
+        if ((await find())?.status === "paid") return "already-paid";
+        throw error;
+      }
+      return (await transactionBy(input.userId, eq(transactions.id, id)))!;
+    },
+
+    async setBudget(userId: string, categoryId: string, amountSatang: number) {
+      await db
+        .insert(budgets)
+        .values({ userId, categoryId, amountSatang })
+        .onConflictDoUpdate({ target: [budgets.userId, budgets.categoryId], set: { amountSatang } });
+    },
+
+    async deleteBudget(userId: string, categoryId: string): Promise<boolean> {
+      const rows = await db
+        .delete(budgets)
+        .where(and(eq(budgets.userId, userId), eq(budgets.categoryId, categoryId)))
+        .returning({ id: budgets.categoryId });
+      return rows.length > 0;
+    },
+
+    /** งบทุกหมวดพร้อมยอดใช้ในเดือนของ date */
+    async listBudgets(userId: string, date: string): Promise<BudgetView[]> {
+      const [from, to] = monthRange(date);
+      return db
+        .select({
+          categoryId: budgets.categoryId,
+          category: categories.name,
+          limit: budgets.amountSatang,
+          spent: sql<number>`coalesce((
+            SELECT sum(t.amount_satang) FROM transactions t
+            WHERE t.user_id = ${userId} AND t.type = 'expense' AND t.category_id = ${budgets.categoryId}
+              AND t.occurred_on BETWEEN ${from} AND ${to}), 0)`,
+        })
+        .from(budgets)
+        .innerJoin(categories, eq(categories.id, budgets.categoryId))
+        .where(eq(budgets.userId, userId))
+        .orderBy(asc(categories.name));
+    },
+
+    async getSettings(userId: string) {
+      const [row] = await db
+        .select({ remindTime: users.remindTime, remindDaily: users.remindDaily })
+        .from(users)
+        .where(eq(users.id, userId));
+      return row!;
+    },
+
+    async updateSettings(userId: string, set: { remindTime?: string; remindDaily?: boolean }) {
+      await db.update(users).set(set).where(eq(users.id, userId));
+    },
+
+    // ---- การเตือน ----
+
+    /** สร้างงวดของเดือนนี้และเดือนหน้าให้บิลรายเดือนที่ยังไม่มี */
+    async createUpcomingOccurrences(today: string) {
+      const [nextMonth] = monthRange(monthlyDueDates(today, 1)[1]);
+      const missing = await db
+        .select({ id: bills.id, dueDay: bills.dueDay, firstDueDate: bills.firstDueDate })
+        .from(bills)
+        .where(
+          and(
+            eq(bills.repeat, "monthly"),
+            eq(bills.isActive, true),
+            sql`NOT EXISTS (SELECT 1 FROM bill_occurrences o WHERE o.bill_id = ${bills.id} AND o.due_date >= ${nextMonth})`,
+          ),
+        )
+        .limit(200);
+      const rows = missing.flatMap((bill) =>
+        monthlyDueDates(today, bill.dueDay)
+          .filter((dueDate) => dueDate >= bill.firstDueDate)
+          .map((dueDate) => ({ id: crypto.randomUUID(), billId: bill.id, dueDate })),
+      );
+      // D1 รับ parameter ได้ 100 ตัวต่อ query
+      for (let i = 0; i < rows.length; i += 20) {
+        await db.insert(billOccurrences).values(rows.slice(i, i + 20)).onConflictDoNothing();
+      }
+    },
+
+    /** ผู้ใช้ที่ถึงเวลาเตือนและวันนี้ยังไม่ได้จัดการ บิลที่ครบวันนี้มาก่อน */
+    async listReminderTargets(today: string, time: string, limit: number): Promise<ReminderTarget[]> {
+      // SQL ตรง ๆ เพราะ Drizzle ตัดชื่อตารางออกจาก subquery ใน select ทำให้คอลัมน์กำกวม
+      // เงื่อนไขบิลต้องตรงกับ remindsOn
+      const { results } = await d1
+        .prepare(
+          `WITH due AS (
+             SELECT b.user_id, max(o.due_date = ?1) AS due_today
+             FROM bill_occurrences o JOIN bills b ON b.id = o.bill_id
+             WHERE o.status = 'open' AND b.created_on < ?1 AND (
+               o.due_date IN (?1, date(?1, '-1 day'))
+               OR o.due_date = date(?1, '+' || b.remind_before || ' days'))
+             GROUP BY b.user_id
+           )
+           SELECT u.id, u.line_user_id, due.due_today
+           FROM users u LEFT JOIN due ON due.user_id = u.id
+           WHERE u.is_following = 1 AND u.remind_time <= ?2
+             AND NOT EXISTS (
+               SELECT 1 FROM reminder_sends r
+               WHERE r.user_id = u.id AND r.send_date = ?1 AND r.status <> 'pending')
+             AND (due.user_id IS NOT NULL OR (u.remind_daily = 1 AND NOT EXISTS (
+               -- นับ 24 ชั่วโมงย้อนจากเวลาเตือนของวันนี้ (-7 ชั่วโมงเป็น UTC) ไม่ใช่จากตอนที่ cron รัน
+               SELECT 1 FROM transactions t
+               WHERE t.user_id = u.id
+                 AND t.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?1 || ' ' || u.remind_time, '-31 hours'))))
+           ORDER BY coalesce(due.due_today, -1) DESC
+           LIMIT ?3`,
+        )
+        .bind(today, time, limit)
+        .all<{ id: string; line_user_id: string; due_today: number | null }>();
+      return results.map((r) => ({
+        userId: r.id,
+        lineUserId: r.line_user_id,
+        dueToday: r.due_today === 1,
+        hasBills: r.due_today !== null,
+      }));
+    },
+
+    billsToRemind(userId: string, today: string): Promise<DueBill[]> {
+      return db
+        .select(dueColumns)
+        .from(billOccurrences)
+        .innerJoin(bills, eq(bills.id, billOccurrences.billId))
+        .where(and(eq(bills.userId, userId), remindsOn(today)))
+        .orderBy(asc(billOccurrences.dueDate), asc(bills.name));
+    },
+
+    /** จองสิทธิ์ส่งของวันนี้ คืน retry key เดิมถ้าเคยจองแล้ว */
+    async claimReminder(userId: string, today: string): Promise<string> {
+      await db
+        .insert(reminderSends)
+        .values({ userId, sendDate: today, status: "pending", retryKey: crypto.randomUUID() })
+        .onConflictDoNothing();
+      const [row] = await db
+        .select({ retryKey: reminderSends.retryKey })
+        .from(reminderSends)
+        .where(and(eq(reminderSends.userId, userId), eq(reminderSends.sendDate, today)));
+      return row!.retryKey;
+    },
+
+    async finishReminder(userId: string, today: string, status: "sent" | "failed", now: string) {
+      await db
+        .update(reminderSends)
+        .set({ status, sentAt: status === "sent" ? now : null })
+        .where(and(eq(reminderSends.userId, userId), eq(reminderSends.sendDate, today)));
+    },
+
+    /** บิลที่ push ไม่ได้วันนี้ คืนให้แนบกับข้อความตอบกลับได้ครั้งเดียว */
+    async takeMissedReminder(userId: string, today: string, now: string): Promise<DueBill[]> {
+      const rows = await db
+        .update(reminderSends)
+        .set({ status: "sent", sentAt: now })
+        .where(
+          and(
+            eq(reminderSends.userId, userId),
+            eq(reminderSends.sendDate, today),
+            eq(reminderSends.status, "failed"),
+          ),
+        )
+        .returning({ userId: reminderSends.userId });
+      return rows.length > 0 ? this.billsToRemind(userId, today) : [];
+    },
+  };
+}
+
+export type BillRepo = ReturnType<typeof createBillRepo>;

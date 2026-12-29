@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { TxType } from "./parser";
-import { categories, processedEvents, transactions, users } from "./schema";
+import { billOccurrences, categories, processedEvents, transactions, users } from "./schema";
 
 export interface TxView {
   id: string;
@@ -18,7 +18,7 @@ export interface Summary {
   expenseByCategory: { name: string; total: number }[];
 }
 
-const txColumns = {
+export const txColumns = {
   id: transactions.id,
   type: transactions.type,
   amountSatang: transactions.amountSatang,
@@ -26,6 +26,21 @@ const txColumns = {
   occurredOn: transactions.occurredOn,
   category: categories.name,
 };
+
+/** ลบรายการที่มาจากการจ่ายบิล ต้องเปิดงวดนั้นกลับมาด้วย ต้องอยู่ก่อนคำสั่ง delete ใน batch */
+const reopenOccurrence = (db: ReturnType<typeof drizzle>, userId: string, txId: string) =>
+  db
+    .update(billOccurrences)
+    .set({ status: "open", paidAt: null })
+    .where(
+      inArray(
+        billOccurrences.id,
+        db
+          .select({ id: sql<string>`${transactions.billOccurrenceId}` })
+          .from(transactions)
+          .where(and(eq(transactions.id, txId), eq(transactions.userId, userId))),
+      ),
+    );
 
 /** ทุก query ที่แตะรายการต้องกรองด้วย userId เสมอ */
 export function createRepo(d1: D1Database) {
@@ -62,10 +77,13 @@ export function createRepo(d1: D1Database) {
     },
 
     async deleteTransaction(userId: string, id: string): Promise<boolean> {
-      const rows = await db
-        .delete(transactions)
-        .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
-        .returning({ id: transactions.id });
+      const [, rows] = await db.batch([
+        reopenOccurrence(db, userId, id),
+        db
+          .delete(transactions)
+          .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+          .returning({ id: transactions.id }),
+      ]);
       return rows.length > 0;
     },
 
@@ -84,6 +102,7 @@ export function createRepo(d1: D1Database) {
       // batch เป็น transaction เดียว: ถ้า event ซ้ำเข้ามาพร้อมกัน insert จะชน PK และไม่มีอะไรถูกลบ
       await db.batch([
         db.insert(processedEvents).values({ id: eventId, createdAt: now }),
+        reopenOccurrence(db, userId, latest.id),
         db.delete(transactions).where(and(eq(transactions.id, latest.id), eq(transactions.userId, userId))),
       ]);
       return latest;

@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { createBillRepo } from "./bill-repo";
 import { handleEvent } from "./handler";
 import { type LineEvent, reply, verifySignature } from "./line";
+import { runReminders } from "./reminders";
 import { createRepo } from "./repo";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -15,11 +17,12 @@ app.post("/webhook", async (c) => {
 
   const { events } = JSON.parse(new TextDecoder().decode(body)) as { events: LineEvent[] };
   const repo = createRepo(c.env.DB);
+  const bills = createBillRepo(c.env.DB);
   for (const event of events) {
     // ถ้าเขียน D1 ไม่สำเร็จจะ throw แล้วตอบ 500 เพื่อให้ LINE ส่งซ้ำ
-    const message = await handleEvent(event, repo);
-    if (message && event.replyToken) {
-      c.executionCtx.waitUntil(reply(event.replyToken, [message], c.env.LINE_CHANNEL_ACCESS_TOKEN));
+    const messages = await handleEvent(event, repo, bills);
+    if (messages.length > 0 && event.replyToken) {
+      c.executionCtx.waitUntil(reply(event.replyToken, messages, c.env.LINE_CHANNEL_ACCESS_TOKEN));
     }
   }
   return c.text("ok");
@@ -31,4 +34,14 @@ app.onError((err, c) => {
   return c.text("internal error", 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(controller, env) {
+    try {
+      await runReminders(createBillRepo(env.DB), env.LINE_CHANNEL_ACCESS_TOKEN, controller.scheduledTime);
+    } catch (error) {
+      console.error("reminder run failed", error instanceof Error ? error.name : "unknown");
+      throw new Error("reminder run failed");
+    }
+  },
+} satisfies ExportedHandler<Env>;

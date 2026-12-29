@@ -10,6 +10,10 @@
 			"LINE_CHANNEL_ACCESS_TOKEN"
 		]
 	},
+	// เวลา UTC ทุก 15 นาที ส่วนเวลาเตือนของแต่ละคนคำนวณเป็นเวลาไทยในโค้ด
+	"triggers": {
+		"crons": ["*/15 * * * *"]
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",
