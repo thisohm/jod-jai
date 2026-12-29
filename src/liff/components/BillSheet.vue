@@ -6,6 +6,7 @@ import { formatBaht, toSatang } from "../../shared/money";
 import { guessBillCategory } from "../../worker/categories";
 import { api, messageOf } from "../api";
 import { changed, store, today } from "../store";
+import DateField from "./DateField.vue";
 import BottomSheet from "./BottomSheet.vue";
 
 const props = defineProps<{ bill: BillDto | null }>();
@@ -89,8 +90,8 @@ function remove() {
             <option :value="31">ทุกสิ้นเดือน</option>
           </select>
         </label>
-        <label v-else class="stack">ครบกำหนด<input v-model="dueDate" class="field" type="date" min="2000-01-01" max="2099-12-31" /></label>
-      </div>
+        </div>
+      <DateField v-if="repeat === 'once'" v-model="dueDate" label="ครบกำหนด" />
       <p v-if="bill && repeat === 'monthly' && dueDay !== bill.dueDay" class="muted">วันใหม่มีผลกับงวดเดือนนี้และเดือนหน้าที่ยังไม่จ่าย</p>
       <template v-if="repeat === 'monthly'">
         <label class="check"><input v-model="limited" type="checkbox" />ผ่อนเป็นงวด ครบแล้วหยุดเตือน</label>
@@ -108,7 +109,7 @@ function remove() {
         </div>
       </fieldset>
       <p v-if="confirming" class="muted">บิลและการเตือนทุกงวดจะหายไป ส่วนรายจ่ายที่จดไว้แล้วยังอยู่</p>
-      <p v-if="problem" class="expense" role="alert">{{ problem }}</p>
+      <p v-if="problem" class="error" role="alert">{{ problem }}</p>
       <div class="actions">
         <button v-if="bill" type="button" class="danger" :disabled="busy" @click="remove">{{ confirming ? "กดอีกครั้งเพื่อลบ" : "ลบ" }}</button>
         <button class="primary" :disabled="busy">{{ bill ? "บันทึก" : "เพิ่มบิล" }}</button>
@@ -119,5 +120,5 @@ function remove() {
 
 <style scoped>
 .check { display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 600; }
-.check input { width: 22px; height: 22px; accent-color: var(--ink); }
+.check input { width: 22px; height: 22px; accent-color: var(--link); }
 </style>

@@ -1,4 +1,8 @@
 const SESSION_MS = 12 * 60 * 60 * 1000;
+const EXPORT_MS = 5 * 60 * 1000;
+
+/** token ของลิงก์ดาวน์โหลดใช้แทน session ไม่ได้ และกลับกัน */
+type Purpose = "session" | "export";
 const encoder = new TextEncoder();
 
 const toBase64Url = (bytes: Uint8Array) =>
@@ -7,21 +11,21 @@ const fromBase64Url = (value: string) =>
   Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
 
 // คำนำหน้าแยกการใช้งานออกจากลายเซ็น webhook ที่ใช้ secret เดียวกัน
-const hmacKey = (secret: string) =>
-  crypto.subtle.importKey("raw", encoder.encode(`jod-jai-session:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+const hmacKey = (secret: string, purpose: Purpose) =>
+  crypto.subtle.importKey("raw", encoder.encode(`jod-jai-${purpose}:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 
 /** token แบบ userId.หมดอายุ.ลายเซ็น */
-export async function createSession(userId: string, secret: string, now: number): Promise<string> {
-  const payload = `${userId}.${now + SESSION_MS}`;
-  const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret), encoder.encode(payload));
+export async function createSession(userId: string, secret: string, now: number, purpose: Purpose = "session"): Promise<string> {
+  const payload = `${userId}.${now + (purpose === "export" ? EXPORT_MS : SESSION_MS)}`;
+  const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret, purpose), encoder.encode(payload));
   return `${payload}.${toBase64Url(new Uint8Array(mac))}`;
 }
 
-export async function readSession(token: string | undefined, secret: string, now: number): Promise<string | null> {
+export async function readSession(token: string | undefined, secret: string, now: number, purpose: Purpose = "session"): Promise<string | null> {
   const [userId, expires, signature, extra] = (token ?? "").split(".");
   if (!userId || !expires || !signature || extra !== undefined || !secret) return null;
   try {
-    const valid = await crypto.subtle.verify("HMAC", await hmacKey(secret), fromBase64Url(signature), encoder.encode(`${userId}.${expires}`));
+    const valid = await crypto.subtle.verify("HMAC", await hmacKey(secret, purpose), fromBase64Url(signature), encoder.encode(`${userId}.${expires}`));
     return valid && Number(expires) > now ? userId : null;
   } catch {
     return null;

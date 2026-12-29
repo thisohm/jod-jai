@@ -5,6 +5,8 @@ export interface CategoryDto {
   name: string;
   type: TxType;
   keywords: string[];
+  /** ชื่อรายการที่จำจากการแก้ของผู้ใช้ (ตัวพิมพ์เล็ก) */
+  learned: string[];
   /** หมวดอื่นๆ แก้ชื่อได้แต่ลบไม่ได้ */
   removable: boolean;
 }
@@ -99,3 +101,47 @@ export interface BillInput {
 }
 
 export type ApiError = { error: string };
+
+/** รายการที่เพิ่งลบ ส่งกลับมาทั้งก้อนเมื่อกด เลิกทำ */
+export interface DeletedTransaction extends TransactionInput {
+  id: string;
+  billOccurrenceId: string | null;
+  createdAt: string;
+}
+
+export interface GoalDto {
+  id: string;
+  name: string;
+  target: number;
+  saved: number;
+  dueDate: string | null;
+}
+
+export interface LoanDto {
+  id: string;
+  person: string;
+  /** lent = เขาติดเรา, borrowed = เราติดเขา */
+  direction: "lent" | "borrowed";
+  remaining: number;
+  remindOn: string | null;
+}
+
+export interface IncomeDto {
+  id: string;
+  name: string;
+  amount: number;
+  dueDay: number;
+  categoryId: string | null;
+}
+
+export interface PlanDto {
+  budgets: { categoryId: string; category: string; limit: number; spent: number }[];
+  goals: GoalDto[];
+  loans: LoanDto[];
+  incomes: IncomeDto[];
+}
+
+export interface SettingsDto {
+  remindTime: string;
+  remindDaily: boolean;
+}

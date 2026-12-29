@@ -13,11 +13,14 @@ export function mockLine() {
     limit: 300,
     pushStatus: 200,
     quotaStatus: 200,
+    image: new Uint8Array(100_000).fill(7) as Uint8Array<ArrayBuffer> | null,
     replies: [] as any[][],
     pushes: [] as { to: string; message: any; retryKey: string }[],
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    if (url.endsWith("/content")) return line.image ? new Response(line.image, { headers: { "content-type": "image/jpeg" } }) : new Response("", { status: 404 });
+    if (url.endsWith("/loading/start")) return Response.json({});
     if (url.endsWith("/quota")) return Response.json({ type: "limited", value: line.limit }, { status: line.quotaStatus });
     if (url.endsWith("/consumption")) return Response.json({ totalUsage: line.used });
     const body = JSON.parse(String(init?.body));
@@ -39,13 +42,13 @@ async function sign(body: string) {
   return btoa(String.fromCharCode(...new Uint8Array(mac)));
 }
 
-export async function post(events: LineEvent[]) {
+export async function post(events: LineEvent[], bindings: object = {}) {
   const body = JSON.stringify({ events });
   const ctx = createExecutionContext();
   const request = new Request("https://bot.test/webhook", {
     method: "POST", body, headers: { "x-line-signature": await sign(body) },
   });
-  const res = await worker.fetch(request, env as Env, ctx);
+  const res = await worker.fetch(request, { ...env, ...bindings } as Env, ctx);
   await waitOnExecutionContext(ctx);
   if (res.status !== 200) throw new Error(`webhook ${res.status}`);
 }
@@ -60,6 +63,7 @@ export function chatAs(userId: string) {
   });
   return {
     say: (text: string, ms: number): LineEvent => ({ type: "message", ...base(ms), message: { type: "text", text } }),
+    image: (ms: number): LineEvent => ({ type: "message", ...base(ms), message: { type: "image", id: "123" } }),
     press: (data: string, ms: number): LineEvent => ({ type: "postback", ...base(ms), postback: { data } }),
   };
 }

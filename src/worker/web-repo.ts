@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, gte, isNull, lte, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import type { CategoryDto, MonthDto, TransactionDto, TransactionInput, TransactionPage, TxType } from "../shared/api-types";
+import type { CategoryDto, DeletedTransaction, MonthDto, TransactionDto, TransactionInput, TransactionPage, TxType } from "../shared/api-types";
 import { installmentLabel } from "../shared/installments";
-import { isOther } from "./categories";
+import { isOther, learnKey } from "./categories";
+import { loadCategories } from "./category-repo";
 import { dateInMonth } from "./date";
 import { createMoneyRepo } from "./money-repo";
 import { billOccurrences, bills, categories, recurringIncomes, transactions, users } from "./schema";
@@ -59,8 +60,67 @@ export function createWebRepo(d1: D1Database, userId: string) {
     return row !== undefined;
   };
 
+  const learn = async (note: string | null, type: TxType, categoryId: string) => {
+    if (!note) return;
+    await d1
+      .prepare(
+        `INSERT INTO learned_categories (user_id, type, note, category_id) VALUES (?, ?, ?, ?)
+         ON CONFLICT (user_id, type, note) DO UPDATE SET category_id = excluded.category_id`,
+      )
+      .bind(userId, type, learnKey(note), categoryId)
+      .run();
+  };
+
   return {
     categoryFits,
+
+    /** ข้อมูลครบพอให้กด เลิกทำ หลังลบได้ */
+    async snapshot(id: string): Promise<DeletedTransaction | null> {
+      const [row] = await db
+        .select({
+          id: transactions.id,
+          type: transactions.type,
+          amountSatang: transactions.amountSatang,
+          note: transactions.note,
+          occurredOn: transactions.occurredOn,
+          categoryId: transactions.categoryId,
+          billOccurrenceId: transactions.billOccurrenceId,
+          createdAt: transactions.createdAt,
+        })
+        .from(transactions)
+        .where(and(mine, eq(transactions.id, id)));
+      return row ?? null;
+    },
+
+    /** คืนรายการที่เพิ่งลบ ถ้ามาจากบิลต้องปิดงวดนั้นอีกครั้ง */
+    async restore(tx: DeletedTransaction): Promise<"ok" | "bad-category" | "bill-paid"> {
+      if (!(await categoryFits(tx.categoryId, tx.type))) return "bad-category";
+      const insert = db.insert(transactions).values({ ...tx, userId }).onConflictDoNothing();
+      if (!tx.billOccurrenceId) {
+        await insert;
+        return "ok";
+      }
+      const [open] = await db
+        .select({ id: billOccurrences.id })
+        .from(billOccurrences)
+        .innerJoin(bills, eq(bills.id, billOccurrences.billId))
+        .where(and(eq(bills.userId, userId), eq(billOccurrences.id, tx.billOccurrenceId), eq(billOccurrences.status, "open")));
+      if (!open) return "bill-paid";
+      await db.batch([insert, db.update(billOccurrences).set({ status: "paid", paidAt: tx.createdAt }).where(eq(billOccurrences.id, open.id))]);
+      return "ok";
+    },
+
+    /** ทุกรายการสำหรับ CSV ทีละหน้า */
+    async exportPage(offset: number, limit: number) {
+      return db
+        .select({ occurredOn: transactions.occurredOn, type: transactions.type, category: categories.name, note: transactions.note, amountSatang: transactions.amountSatang })
+        .from(transactions)
+        .leftJoin(categories, eq(categories.id, transactions.categoryId))
+        .where(mine)
+        .orderBy(asc(transactions.occurredOn), asc(transactions.createdAt), asc(transactions.id))
+        .limit(limit)
+        .offset(offset);
+    },
 
     async list(filter: { month?: string; date?: string; categoryId?: string; q?: string; offset: number }): Promise<TransactionPage> {
       const like = `%${(filter.q ?? "").replace(/[\\%_]/g, "\\$&")}%`;
@@ -99,6 +159,8 @@ export function createWebRepo(d1: D1Database, userId: string) {
       if (current.fromBill && input.type !== "expense") return "bill-type";
       if (!(await categoryFits(input.categoryId, input.type))) return "bad-category";
       await db.update(transactions).set(input).where(and(mine, eq(transactions.id, id)));
+      // แก้หมวดเอง = สอนให้ครั้งหน้าลงหมวดนี้ ยกเว้นรายจ่ายจากบิล เพราะชื่อเปลี่ยนตามงวด
+      if (input.categoryId && input.categoryId !== current.categoryId && !current.fromBill) await learn(input.note, input.type, input.categoryId);
       return (await get(id))!;
     },
 
@@ -167,8 +229,7 @@ export function createWebRepo(d1: D1Database, userId: string) {
     },
 
     async categories(): Promise<CategoryDto[]> {
-      const rows = await db.select().from(categories).where(visible).orderBy(asc(categories.position), asc(categories.name));
-      return rows.map((c) => ({ id: c.id, name: c.name, type: c.type, keywords: c.keywords, removable: !isOther(c.id) }));
+      return (await loadCategories(d1, userId)).map((c) => ({ ...c, removable: !isOther(c.id) }));
     },
 
     async createCategory(input: { name: string; type: TxType; keywords: string[] }): Promise<CategoryDto | "taken" | "too-many"> {
@@ -177,7 +238,7 @@ export function createWebRepo(d1: D1Database, userId: string) {
       if (count!.n >= 50) return "too-many";
       const id = crypto.randomUUID();
       await db.insert(categories).values({ ...input, id, userId });
-      return { ...input, id, removable: true };
+      return { ...input, id, learned: [], removable: true };
     },
 
     async updateCategory(id: string, input: { name: string; keywords: string[] }): Promise<CategoryDto | "taken" | "not-found"> {
@@ -186,7 +247,8 @@ export function createWebRepo(d1: D1Database, userId: string) {
       if (!current) return "not-found";
       if (await nameTaken(input.name, current.type, id)) return "taken";
       await db.update(categories).set(input).where(own);
-      return { ...input, id, type: current.type, removable: !isOther(id) };
+      const saved = (await this.categories()).find((c) => c.id === id)!;
+      return saved;
     },
 
     /** ย้ายรายการและบิลในหมวดนี้ไป "อื่นๆ" ก่อนลบ ส่วนงบของหมวดถูกลบตาม */

@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { TxType } from "./parser";
 import { billOccurrences, categories, processedEvents, transactions, users } from "./schema";
+import { loadCategories } from "./category-repo";
 
 export interface TxView {
   id: string;
@@ -77,9 +78,7 @@ export function createRepo(d1: D1Database) {
       await db.update(users).set({ isFollowing: false }).where(eq(users.lineUserId, lineUserId));
     },
 
-    listCategories(userId: string) {
-      return db.select().from(categories).where(eq(categories.userId, userId)).orderBy(asc(categories.position), asc(categories.name));
-    },
+    listCategories: (userId: string) => loadCategories(d1, userId),
 
     /** event เดิมที่ส่งซ้ำจะได้รายการเดิมกลับไป ไม่สร้างใหม่ */
     async addTransaction(tx: typeof transactions.$inferInsert & { webhookEventId: string }): Promise<TxView> {
@@ -91,6 +90,11 @@ export function createRepo(d1: D1Database) {
         .where(and(eq(transactions.webhookEventId, tx.webhookEventId), eq(transactions.userId, tx.userId)));
       if (!row) throw new Error("transaction missing after insert");
       return row;
+    },
+
+    /** ลบผู้ใช้และข้อมูลทั้งหมด ตารางอื่นลบตามด้วย ON DELETE CASCADE */
+    async deleteUser(userId: string) {
+      await db.delete(users).where(eq(users.id, userId));
     },
 
     /** หลายรายการจากข้อความเดียว แต่ละรายการใช้ event id ต่อท้ายด้วยลำดับ จึงส่งซ้ำแล้วไม่เพิ่ม */

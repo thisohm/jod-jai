@@ -65,6 +65,7 @@ export const HELP: LineMessage = flex("วิธีใช้จดจ่าย: 
         ["+30000 เงินเดือน", "ใส่ + นำหน้าเป็นรายรับ"],
         ["กาแฟ 65, ข้าว 50, BTS 44", "หลายรายการในข้อความเดียว ขึ้นบรรทัดใหม่ก็ได้"],
         ["ค่าไฟ 1,200.50 เมื่อวาน", "ลงวันที่ย้อนหลัง"],
+        ["ส่งรูปสลิป", "อ่านยอดให้ แล้วกดยืนยันก่อนจด"],
         ["ลบล่าสุด", "จดผิด ลบรายการล่าสุดได้"],
       ],
       [chip("จดเลย", typeAction("จดเลย"), true)],
@@ -180,7 +181,7 @@ export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?:
         box(
           "horizontal",
           [
-            pill(typeLabel(tx), income ? color.income : color.expense, income ? color.incomeSoft : color.expenseSoft),
+            pill(typeLabel(tx), income ? color.income : color.text, income ? color.incomeSoft : color.surface),
             t(formatDate(tx.occurredOn), { size: "xs", color: color.muted, align: "end", gravity: "center" }),
           ],
           { alignItems: "center" },
@@ -189,7 +190,7 @@ export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?:
         t(`${amount} บาท`, {
           size: "xxl",
           weight: "bold",
-          color: income ? color.income : color.expense,
+          color: income ? color.income : color.text,
           adjustMode: "shrink-to-fit",
         }),
         box(
@@ -202,8 +203,16 @@ export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?:
               backgroundColor: income ? color.income : categoryColor(tx.category),
             }),
             t(category, { size: "sm", color: color.muted, flex: 1 }),
+            t("เปลี่ยนหมวด", { size: "sm", weight: "bold", color: color.link, flex: 0 }),
           ],
-          { alignItems: "center", spacing: "md", margin: "sm" },
+          {
+            alignItems: "center",
+            spacing: "md",
+            margin: "sm",
+            paddingTop: "6px",
+            paddingBottom: "6px",
+            action: { type: "postback", label: "เปลี่ยนหมวด", data: `action=pick-category&id=${tx.id}` },
+          },
         ),
         ...(budget ? [separator(), box("vertical", [budgetMeter(budget, `งบ${budget.category}`)], { margin: "lg" })] : []),
         ...(allowance ? [separator(), t(allowance, { size: "sm", weight: "bold", wrap: true, margin: "lg" })] : []),
@@ -309,7 +318,7 @@ export function summaryMessage(summary: Summary, period: "day" | "month", today:
             "horizontal",
             [
               total("รายรับ", summary.income, color.income, color.incomeSoft),
-              total("รายจ่าย", summary.expense, color.expense, color.expenseSoft),
+              total("รายจ่าย", summary.expense, color.text, color.surface),
             ],
             { spacing: "md" },
           ),
@@ -510,4 +519,104 @@ export const confirmDeleteCategoryMessage = (category: { id: string; name: strin
       "ยืนยันลบ",
       { type: "postback", label: "ยืนยันลบ", data: `action=delete-category&id=${encodeURIComponent(category.id)}`, displayText: `ลบหมวด ${category.name}` },
     ),
+  ]);
+
+/** LINE แสดงการ์ดใหญ่เกินไปถ้าปุ่มเยอะ ที่เหลือเลือกในหน้าเว็บ */
+const MAX_PICK = 24;
+
+export function pickCategoryMessage(tx: { id: string; note: string | null; categoryId: string | null }, categories: { id: string; name: string }[]): LineMessage {
+  const buttons = categories.slice(0, MAX_PICK).map((c) =>
+    chip(
+      c.name,
+      {
+        type: "postback",
+        label: c.name.slice(0, 20),
+        data: `action=set-category&id=${tx.id}&category=${encodeURIComponent(c.id)}`,
+        displayText: `หมวด ${c.name}`,
+      },
+      c.id === tx.categoryId,
+      { flex: 1 },
+    ),
+  );
+  const rows = Array.from({ length: Math.ceil(buttons.length / 2) }, (_, i) => box("horizontal", buttons.slice(i * 2, i * 2 + 2), { spacing: "sm" }));
+  return flex("เลือกหมวดใหม่", {
+    type: "bubble",
+    size: "kilo",
+    header: header("เปลี่ยนหมวด", tx.note ?? "รายการนี้"),
+    body: box("vertical", rows, { ...BODY, spacing: "sm" }),
+  });
+}
+
+// ---- สลิป ----
+
+export function slipMessage(
+  slip: { id: string; amountSatang: number; occurredOn: string; note: string | null },
+  category: string | null,
+  warn: { duplicate: boolean; unsureDate: boolean },
+): LineMessage {
+  const save = (type: "income" | "expense", label: string, primary: boolean) =>
+    chip(label, { type: "postback", label, data: `action=slip-save&type=${type}&id=${slip.id}`, displayText: label }, primary);
+  const warnings = [
+    ...(warn.duplicate ? ["สลิปนี้เคยจดไปแล้ว ถ้าจดอีกครั้งยอดจะซ้ำ"] : []),
+    ...(warn.unsureDate ? ["อ่านวันที่ไม่ชัด จึงใช้วันนี้"] : []),
+  ];
+  return flex(`อ่านสลิปได้ ${formatBaht(slip.amountSatang)} บาท กดยืนยันเพื่อจด`, {
+    type: "bubble",
+    size: "kilo",
+    header: header("ตรวจยอดก่อนจด", `${formatBaht(slip.amountSatang)} บาท`),
+    body: box(
+      "vertical",
+      [
+        t(slip.note ?? "ไม่มีชื่อรายการ", { size: "md", weight: "bold", wrap: true }),
+        t(`${formatDate(slip.occurredOn)}${category ? `, หมวด ${category}` : ""}`, { size: "sm", color: color.muted, wrap: true }),
+        ...warnings.map((warning) => t(warning, { size: "sm", color: color.warn, wrap: true })),
+        t("ถ้ายอดไม่ตรง กดไม่จด แล้วพิมพ์เอง", { size: "xs", color: color.muted, wrap: true }),
+      ],
+      { ...BODY, spacing: "sm" },
+    ),
+    footer: box(
+      "vertical",
+      [
+        save("expense", "จดเป็นรายจ่าย", true),
+        box(
+          "horizontal",
+          [
+            save("income", "เป็นรายรับ", false),
+            chip("ไม่จด", { type: "postback", label: "ไม่จด", data: `action=slip-skip&id=${slip.id}`, displayText: "ไม่จดสลิปนี้" }),
+          ],
+          { spacing: "md" },
+        ),
+      ],
+      { spacing: "md", paddingTop: "0px", paddingBottom: "18px", paddingStart: "18px", paddingEnd: "18px" },
+    ),
+  });
+}
+
+// ---- เริ่มต้นและบัญชี ----
+
+export const welcomeMessage = (privacyUrl: string): LineMessage =>
+  flex("ยินดีต้อนรับสู่จดจ่าย ลองพิมพ์ กาแฟ 65", {
+    type: "bubble",
+    size: "kilo",
+    header: header("ยินดีต้อนรับสู่จดจ่าย", "ลองจดรายการแรก"),
+    body: box(
+      "vertical",
+      [
+        t("พิมพ์ชื่อกับยอด เช่น กาแฟ 65 แล้วระบบเลือกหมวดให้ จดผิดก็ลบได้", { size: "sm", wrap: true }),
+        t("เราเก็บข้อมูลอะไรบ้าง", { size: "xs", color: color.link, action: openAction("นโยบายข้อมูล", privacyUrl) }),
+      ],
+      { ...BODY, spacing: "md" },
+    ),
+    footer: footer(chip("วิธีใช้", sayAction("วิธีใช้")), chip("ลองจด", typeAction("ลองจด", "กาแฟ 65"), true)),
+  });
+
+export const unknownMessage = (): LineMessage =>
+  emptyMessage("ยังไม่ได้จด", "ไม่พบยอดเงิน", "พิมพ์ชื่อตามด้วยยอด เช่น กาแฟ 65 หรือดูคำสั่งทั้งหมดในวิธีใช้", [
+    chip("วิธีใช้", sayAction("วิธีใช้")),
+    chip("จดเลย", typeAction("จดเลย"), true),
+  ]);
+
+export const confirmDeleteAccountMessage = (userId: string): LineMessage =>
+  emptyMessage("ลบบัญชี", "ลบข้อมูลทั้งหมด", "รายการ บิล งบ เป้าออม และยอดยืมทั้งหมดจะถูกลบ และเรียกคืนเองไม่ได้ ถ้าอยากเก็บไว้ ดาวน์โหลดข้อมูลในหน้าเว็บก่อน", [
+    chip("ยืนยันลบทั้งหมด", { type: "postback", label: "ยืนยันลบทั้งหมด", data: `action=delete-account&id=${userId}`, displayText: "ยืนยันลบบัญชี" }),
   ]);

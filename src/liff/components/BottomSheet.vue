@@ -1,10 +1,26 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
+import { store } from "../store";
 
 defineProps<{ title: string }>();
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement>();
-onMounted(() => dialog.value?.showModal());
+
+// เพิ่มประวัติหนึ่งขั้นตอนเปิด ปุ่มย้อนกลับของเครื่องจึงปิดแผ่นนี้แทนการออกจากหน้าเว็บ
+let popped = false;
+function onPop() {
+  popped = true;
+  dialog.value?.close();
+}
+onMounted(() => {
+  dialog.value?.showModal();
+  history.pushState({ view: store.view, sheet: true }, "");
+  addEventListener("popstate", onPop);
+});
+onBeforeUnmount(() => {
+  removeEventListener("popstate", onPop);
+  if (!popped) history.back();
+});
 </script>
 
 <template>

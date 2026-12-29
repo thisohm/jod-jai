@@ -1,10 +1,11 @@
 import { Hono } from "hono";
-import type { BillInput, TransactionInput, TxType } from "../shared/api-types";
+import type { BillInput, DeletedTransaction, SettingsDto, TransactionInput } from "../shared/api-types";
 import { lastMonth, MAX_INSTALLMENTS } from "../shared/installments";
-import { MAX_SATANG } from "../shared/money";
 import { createBillRepo } from "./bill-repo";
-import { bangkokDate, monthlyDueDates, resolveDate } from "./date";
+import { bangkokDate, monthlyDueDates } from "./date";
 import { createRepo } from "./repo";
+import plan from "./plan-api";
+import { cleanText, isAmount, isDate, isDay, isMonth, isType, readBody } from "./validate";
 import { createSession, readSession, verifyIdToken } from "./session";
 import { createWebRepo, findUserByLineId } from "./web-repo";
 
@@ -12,29 +13,13 @@ type Variables = { userId: string; web: ReturnType<typeof createWebRepo> };
 
 const api = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-const isType = (value: unknown): value is TxType => value === "income" || value === "expense";
-const isMonth = (value: string) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(value);
-const isDate = (value: unknown): value is string => {
-  const m = typeof value === "string" ? /^(20\d{2})-(\d{2})-(\d{2})$/.exec(value) : null;
-  return m !== null && resolveDate(value as string, Number(m[3]), Number(m[2]), Number(m[1])) === value;
-};
-const cleanText = (value: unknown, max: number) =>
-  typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
-
-async function readBody(req: { json(): Promise<unknown> }): Promise<Record<string, unknown>> {
-  const body = await req.json().catch(() => null);
-  return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-}
-
 function parseTransaction(body: Record<string, unknown>): TransactionInput | string {
   const { type, amountSatang, occurredOn, categoryId } = body;
   if (!isType(type)) return "เลือกรายรับหรือรายจ่าย";
-  if (!Number.isSafeInteger(amountSatang) || (amountSatang as number) <= 0 || (amountSatang as number) > MAX_SATANG) {
-    return "ใส่ยอดเงินมากกว่า 0";
-  }
+  if (!isAmount(amountSatang)) return "ใส่ยอดเงินมากกว่า 0";
   if (!isDate(occurredOn)) return "เลือกวันที่";
   if (categoryId !== null && typeof categoryId !== "string") return "เลือกหมวด";
-  return { type, amountSatang: amountSatang as number, occurredOn, categoryId, note: cleanText(body.note, 200) || null };
+  return { type, amountSatang, occurredOn, categoryId, note: cleanText(body.note, 200) || null };
 }
 
 function parseCategory(body: Record<string, unknown>): { name: string; keywords: string[] } | string {
@@ -48,12 +33,10 @@ function parseBill(body: Record<string, unknown>): BillInput | string {
   const name = cleanText(body.name, 40);
   const { amountSatang, categoryId, repeat, dueDay, dueDate } = body;
   if (!name) return "ใส่ชื่อบิล";
-  const validAmount =
-    amountSatang === null || (Number.isSafeInteger(amountSatang) && (amountSatang as number) > 0 && (amountSatang as number) <= MAX_SATANG);
-  if (!validAmount) return "ใส่ยอดเงินมากกว่า 0 หรือเว้นว่างถ้ายอดไม่คงที่";
+  if (amountSatang !== null && !isAmount(amountSatang)) return "ใส่ยอดเงินมากกว่า 0 หรือเว้นว่างถ้ายอดไม่คงที่";
   if (categoryId !== null && typeof categoryId !== "string") return "เลือกหมวด";
   if (repeat === "monthly") {
-    if (!Number.isInteger(dueDay) || (dueDay as number) < 1 || (dueDay as number) > 31) return "เลือกวันครบกำหนด";
+    if (!isDay(dueDay)) return "เลือกวันครบกำหนด";
   } else if (repeat !== "once" || !isDate(dueDate)) return "เลือกวันครบกำหนด";
   let installments: BillInput["installments"] = null;
   if (body.installments && repeat === "monthly") {
@@ -62,7 +45,7 @@ function parseBill(body: Record<string, unknown>): BillInput | string {
     if (!valid || (total as number) > MAX_INSTALLMENTS) return `ใส่งวดถัดไปไม่เกินจำนวนงวดทั้งหมด (สูงสุด ${MAX_INSTALLMENTS})`;
     installments = { next: next as number, total: total as number };
   }
-  return { installments, name, amountSatang: amountSatang as number | null, categoryId, repeat, dueDay: dueDay as number, dueDate: dueDate as string };
+  return { installments, name, amountSatang, categoryId, repeat, dueDay: dueDay as number, dueDate: dueDate as string };
 }
 
 const BILL_TAKEN = "มีบิลชื่อนี้อยู่แล้ว";
@@ -85,6 +68,33 @@ api.post("/session", async (c) => {
   const userId = await findUserByLineId(c.env.DB, lineUserId);
   if (!userId) return c.json({ error: "no-account" }, 403);
   return c.json({ token: await createSession(userId, c.env.LINE_CHANNEL_SECRET, Date.now()) });
+});
+
+/** ช่องที่ขึ้นต้นด้วย = + - @ จะถูก Excel อ่านเป็นสูตร */
+const csvCell = (value: string) => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replaceAll('"', '""')}"`;
+
+// ลิงก์เปิดในเบราว์เซอร์นอก LINE จึงใช้ token อายุ 5 นาทีใน URL แทน session
+api.get("/export.csv", async (c) => {
+  const userId = await readSession(c.req.query("token"), c.env.LINE_CHANNEL_SECRET, Date.now(), "export");
+  if (!userId) return c.text("ลิงก์หมดอายุ กลับไปกดดาวน์โหลดใหม่", 401);
+  const web = createWebRepo(c.env.DB, userId);
+  const size = 1000;
+  // BOM ให้ Excel อ่านภาษาไทยถูก
+  const lines = ["\uFEFFวันที่,ประเภท,หมวด,รายการ,จำนวนเงิน"];
+  for (let offset = 0; ; offset += size) {
+    const rows = await web.exportPage(offset, size);
+    for (const row of rows) {
+      const income = row.type === "income";
+      lines.push([row.occurredOn, income ? "รายรับ" : "รายจ่าย", csvCell(row.category ?? ""), csvCell(row.note ?? ""), ((income ? 1 : -1) * row.amountSatang / 100).toFixed(2)].join(","));
+    }
+    if (rows.length < size) break;
+  }
+  return c.body(`${lines.join("\r\n")}\r\n`, 200, {
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="jod-jai-${bangkokDate(Date.now())}.csv"`,
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+  });
 });
 
 // ทุก route หลังจากนี้ต้องมี session
@@ -129,7 +139,25 @@ api.patch("/transactions/:id", async (c) => {
 
 api.delete("/transactions/:id", async (c) => {
   // ใช้ตัวเดียวกับในแชต เพื่อให้บิลกลับมาค้างเมื่อลบรายจ่ายของบิล
-  await createRepo(c.env.DB).deleteTransaction(c.var.userId, c.req.param("id"));
+  const id = c.req.param("id");
+  const deleted = await c.var.web.snapshot(id);
+  if (!deleted) return c.json({ error: NOT_FOUND }, 404);
+  await createRepo(c.env.DB).deleteTransaction(c.var.userId, id);
+  return c.json(deleted);
+});
+
+const isUuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+
+api.post("/transactions/restore", async (c) => {
+  const body = await readBody(c.req);
+  const input = parseTransaction(body);
+  if (typeof input === "string") return c.json({ error: input }, 400);
+  const { id, billOccurrenceId, createdAt } = body;
+  const validTime = typeof createdAt === "string" && /^20\d{2}-\d{2}-\d{2}T[\d:.]+Z$/.test(createdAt);
+  if (!isUuid(id) || !validTime || (billOccurrenceId !== null && !isUuid(billOccurrenceId))) return c.json({ error: "คืนรายการนี้ไม่ได้" }, 400);
+  const result = await c.var.web.restore({ ...input, id, billOccurrenceId, createdAt } satisfies DeletedTransaction);
+  if (result === "bad-category") return c.json({ error: "คืนไม่ได้ เพราะหมวดถูกลบไปแล้ว" }, 400);
+  if (result === "bill-paid") return c.json({ error: "คืนไม่ได้ เพราะบิลงวดนี้ถูกจ่ายหรือลบไปแล้ว" }, 409);
   return c.body(null, 204);
 });
 
@@ -186,14 +214,12 @@ api.delete("/bills/:id", async (c) =>
 
 api.post("/occurrences/:id/pay", async (c) => {
   const { amountSatang, occurredOn } = await readBody(c.req);
-  if (!Number.isSafeInteger(amountSatang) || (amountSatang as number) <= 0 || (amountSatang as number) > MAX_SATANG) {
-    return c.json({ error: "ใส่ยอดที่จ่ายจริง" }, 400);
-  }
+  if (!isAmount(amountSatang)) return c.json({ error: "ใส่ยอดที่จ่ายจริง" }, 400);
   if (!isDate(occurredOn)) return c.json({ error: "เลือกวันที่จ่าย" }, 400);
   const result = await createBillRepo(c.env.DB).pay({
     userId: c.var.userId,
     occurrenceId: c.req.param("id"),
-    amountSatang: amountSatang as number,
+    amountSatang,
     occurredOn,
     eventId: `web:${crypto.randomUUID()}`,
     now: new Date().toISOString(),
@@ -230,5 +256,31 @@ api.delete("/categories/:id", async (c) =>
     ? c.body(null, 204)
     : c.json({ error: "ไม่พบหมวดนี้ หรือเป็นหมวดอื่นๆ ที่ลบไม่ได้" }, 404),
 );
+
+// ---- ตั้งค่าและบัญชี ----
+
+api.get("/me", async (c) => c.json((await createBillRepo(c.env.DB).getSettings(c.var.userId)) satisfies SettingsDto));
+
+api.patch("/me", async (c) => {
+  const { remindTime, remindDaily } = await readBody(c.req);
+  if (typeof remindTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(remindTime) || typeof remindDaily !== "boolean") {
+    return c.json({ error: "เลือกเวลาเตือน" }, 400);
+  }
+  await createBillRepo(c.env.DB).updateSettings(c.var.userId, { remindTime, remindDaily });
+  return c.body(null, 204);
+});
+
+api.post("/export-link", async (c) =>
+  c.json({ url: `${new URL(c.req.url).origin}/api/export.csv?token=${await createSession(c.var.userId, c.env.LINE_CHANNEL_SECRET, Date.now(), "export")}` }),
+);
+
+api.delete("/me", async (c) => {
+  // กันเรียกโดยไม่ตั้งใจ หน้าเว็บให้พิมพ์คำนี้ก่อน
+  if ((await readBody(c.req)).confirm !== "ลบบัญชี") return c.json({ error: "พิมพ์คำว่า ลบบัญชี เพื่อยืนยัน" }, 400);
+  await createRepo(c.env.DB).deleteUser(c.var.userId);
+  return c.body(null, 204);
+});
+
+api.route("/", plan);
 
 export default api;

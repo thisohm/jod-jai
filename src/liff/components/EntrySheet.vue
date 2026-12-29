@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { TransactionDto, TransactionInput, TxType } from "../../shared/api-types";
+import type { DeletedTransaction, TransactionDto, TransactionInput, TxType } from "../../shared/api-types";
 import { categoryColor } from "../../shared/colors";
 import { formatBaht, toSatang } from "../../shared/money";
 import { guessCategory } from "../../worker/categories";
 import { api, messageOf } from "../api";
-import { changed, store } from "../store";
+import { changed, loadCategories, store } from "../store";
+import DateField from "./DateField.vue";
 import BottomSheet from "./BottomSheet.vue";
 
 const { tx, date, type: initialType } = store.editor!;
@@ -16,7 +17,6 @@ const occurredOn = ref(date);
 const picked = ref<string | null>(tx?.categoryId ?? null);
 const problem = ref("");
 const busy = ref(false);
-const confirming = ref(false);
 
 const options = computed(() => store.categories.filter((c) => c.type === type.value));
 // ยังไม่ได้เลือกหมวดเอง ให้เดาจากชื่อด้วยกติกาเดียวกับในแชต
@@ -49,15 +49,22 @@ async function save() {
   });
 }
 
+// ลบทันทีแล้วให้เลิกทำได้ แทนการถามยืนยันทุกครั้ง
 async function remove() {
-  if (!confirming.value) {
-    confirming.value = true;
-    return;
+  busy.value = true;
+  problem.value = "";
+  try {
+    const deleted = await api<DeletedTransaction>("DELETE", `/transactions/${tx!.id}`);
+    store.editor = null;
+    changed("ลบแล้ว", async () => {
+      await api("POST", "/transactions/restore", deleted);
+      changed("นำรายการกลับมาแล้ว");
+    });
+  } catch (error) {
+    problem.value = messageOf(error);
+  } finally {
+    busy.value = false;
   }
-  await submit(async () => {
-    await api("DELETE", `/transactions/${tx!.id}`);
-    return "ลบแล้ว";
-  });
 }
 
 async function submit(action: () => Promise<string>) {
@@ -67,6 +74,8 @@ async function submit(action: () => Promise<string>) {
     const message = await action();
     store.editor = null;
     changed(message);
+    // หมวดที่แก้อาจถูกจำไว้ใช้เดาครั้งหน้า
+    void loadCategories();
   } catch (error) {
     problem.value = messageOf(error);
   } finally {
@@ -101,11 +110,11 @@ async function submit(action: () => Promise<string>) {
         </div>
       </fieldset>
 
-      <label class="stack">วันที่<input v-model="occurredOn" class="field" type="date" min="2000-01-01" max="2099-12-31" /></label>
+      <DateField v-model="occurredOn" label="วันที่" quick />
 
-      <p v-if="problem" class="expense" role="alert">{{ problem }}</p>
+      <p v-if="problem" class="error" role="alert">{{ problem }}</p>
       <div class="actions">
-        <button v-if="tx" type="button" class="danger" :disabled="busy" @click="remove">{{ confirming ? "กดอีกครั้งเพื่อลบ" : "ลบ" }}</button>
+        <button v-if="tx" type="button" class="danger" :disabled="busy" @click="remove">ลบ</button>
         <button class="primary" :disabled="busy">{{ tx ? "บันทึก" : "จดรายการ" }}</button>
       </div>
     </form>
@@ -117,5 +126,5 @@ async function submit(action: () => Promise<string>) {
 .amount { display: flex; align-items: baseline; gap: 10px; border-bottom: 2px solid var(--margin); }
 .amount input { flex: 1; min-width: 0; border: 0; background: none; font-size: 44px; font-weight: 700; line-height: 1.35; padding: 0; outline-offset: -2px; }
 .amount input:focus-visible { outline: 0; }
-.amount:focus-within { border-color: var(--ink); }
+.amount:focus-within { border-color: var(--strong); }
 </style>

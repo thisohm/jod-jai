@@ -8,7 +8,12 @@ import type { LineEvent, LineMessage, QuickReply } from "./line";
 import {
   billListMessage,
   categoryListMessage,
+  confirmDeleteAccountMessage,
   confirmDeleteCategoryMessage,
+  pickCategoryMessage,
+  slipMessage,
+  unknownMessage,
+  welcomeMessage,
   budgetListMessage,
   budgetSetMessage,
   deletedMessage,
@@ -35,6 +40,8 @@ import { type DayMonth, type Entry, type ParsedMessage, parseMessage, type Sched
 import type { WebRepo } from "./web-repo";
 import { dueMessages } from "./reminders";
 import type { Repo, TxView } from "./repo";
+import type { SlipReader } from "./slip";
+import { MAX_SLIPS_PER_DAY, type SlipRepo } from "./slip-repo";
 
 export interface Services {
   repo: Repo;
@@ -42,6 +49,10 @@ export interface Services {
   money: MoneyRepo;
   web?: WebLink;
   categoriesOf: (userId: string) => WebRepo;
+  slips: SlipRepo;
+  /** null เมื่อปิดการอ่านสลิป */
+  readSlip: SlipReader | null;
+  privacyUrl: string;
 }
 
 interface Context extends Services {
@@ -53,12 +64,15 @@ interface Context extends Services {
   today: string;
 }
 
+/** แชต 1:1 เท่านั้น */
+const isDirect = (event: LineEvent) => event.mode !== "standby" && event.source?.type === "user";
+
 /** ประมวลผล event เดียว คืนข้อความที่จะตอบ หรือ [] ถ้าไม่ต้องตอบ */
 export async function handleEvent(event: LineEvent, services: Services): Promise<LineMessage[]> {
   const { repo, bills, money } = services;
   const lineUserId = event.source?.userId;
   // MVP รองรับแชต 1:1 เท่านั้น
-  if (event.mode === "standby" || event.source?.type !== "user" || !lineUserId) return [];
+  if (!isDirect(event) || !lineUserId) return [];
 
   if (event.type === "unfollow") {
     await repo.markUnfollowed(lineUserId);
@@ -68,7 +82,7 @@ export async function handleEvent(event: LineEvent, services: Services): Promise
 
   const now = new Date(event.timestamp).toISOString();
   const userId = await repo.ensureUser(lineUserId, now);
-  if (event.type === "follow") return [HELP];
+  if (event.type === "follow") return [welcomeMessage(services.privacyUrl)];
 
   const today = bangkokDate(event.timestamp);
   const ctx: Context = { ...services, userId, eventId: event.webhookEventId, timestamp: event.timestamp, now, today };
@@ -140,6 +154,23 @@ async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | nu
     if (data.get("action") === "delete") {
       return text((await ctx.repo.deleteTransaction(ctx.userId, id)) ? "ลบรายการแล้ว" : "รายการนี้ถูกลบไปแล้ว");
     }
+    if (data.get("action") === "pick-category") {
+      const web = ctx.categoriesOf(ctx.userId);
+      const [tx, all] = await Promise.all([web.get(id), web.categories()]);
+      return tx ? pickCategoryMessage(tx, all.filter((c) => c.type === tx.type)) : text(TX_GONE);
+    }
+    if (data.get("action") === "set-category") return setCategory(ctx, id, data.get("category") ?? "");
+    if (data.get("action") === "slip-save") return saveSlip(ctx, id, data.get("type") === "income" ? "income" : "expense");
+    if (data.get("action") === "slip-skip") {
+      await ctx.slips.remove(ctx.userId, id);
+      return text("ไม่จดสลิปนี้");
+    }
+    if (data.get("action") === "delete-account") {
+      // id ต้องตรงกับบัญชีปัจจุบัน ปุ่มเก่าจากบัญชีที่ลบไปแล้วจึงลบบัญชีใหม่ไม่ได้
+      if (id !== ctx.userId) return text("ปุ่มนี้หมดอายุแล้ว");
+      await ctx.repo.deleteUser(ctx.userId);
+      return text("ลบบัญชีและข้อมูลทั้งหมดแล้ว ถ้าพิมพ์จดอีกครั้ง จะเริ่มสมุดใหม่");
+    }
     if (data.get("action") === "delete-category") {
       return text((await ctx.categoriesOf(ctx.userId).deleteCategory(id)) ? "ลบหมวดแล้ว รายการเดิมย้ายไปหมวดอื่นๆ" : "หมวดนี้ถูกลบไปแล้ว");
     }
@@ -155,7 +186,7 @@ async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | nu
     return null;
   }
   if (event.message?.type !== "text" || !event.message.text) {
-    return text("ตอนนี้อ่านได้เฉพาะข้อความ ลองพิมพ์ เช่น กาแฟ 65");
+    return text(`อ่านได้เฉพาะข้อความ${ctx.readSlip ? "และรูปสลิป" : ""} ลองพิมพ์ เช่น กาแฟ 65`);
   }
   return run(parseMessage(event.message.text), ctx);
 }
@@ -165,6 +196,10 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
   switch (parsed.kind) {
     case "help":
       return HELP;
+    case "unknown":
+      return unknownMessage();
+    case "delete-account":
+      return confirmDeleteAccountMessage(userId);
     case "multi-error":
       return text(`ยังไม่ได้จดสักรายการ อ่านส่วนนี้ไม่ได้: ${parsed.line.slice(0, 100)}\n\nแต่ละบรรทัดต้องมีชื่อและยอด เช่น กาแฟ 65 ส่วนคำสั่งอื่นให้พิมพ์แยก`);
     case "invalid-amount":
@@ -248,7 +283,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
     case "add-loan":
       return addLoan(ctx, parsed);
     case "repay":
-      return (await repayLoan(ctx, parsed.person, parsed.amountSatang)) ?? (parsed.fallback.kind === "help" ? text(`ไม่มียอดยืมค้างกับ ${parsed.person} พิมพ์ ยืม เพื่อดูทั้งหมด`) : run(parsed.fallback, ctx));
+      return (await repayLoan(ctx, parsed.person, parsed.amountSatang)) ?? (parsed.fallback.kind === "unknown" ? text(`ไม่มียอดยืมค้างกับ ${parsed.person} พิมพ์ ยืม เพื่อดูทั้งหมด`) : run(parsed.fallback, ctx));
     case "delete-loan":
       return text(
         (await ctx.money.deleteLoan(userId, parsed.person))
@@ -288,7 +323,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
           return payBill(ctx, bill.occurrenceId, entry.amountSatang, bangkokDate(ctx.timestamp, entry.dayOffset));
         }
       }
-      return parsed.fallback.kind === "help"
+      return parsed.fallback.kind === "unknown"
         ? text(`ไม่พบบิลค้างจ่ายชื่อ ${parsed.name} พิมพ์ บิล เพื่อดูรายชื่อ`)
         : run(parsed.fallback, ctx);
     }
@@ -570,4 +605,70 @@ async function manageCategory(
   }
   if (isOther(category.id)) return text(`ลบหมวด ${category.name} ไม่ได้ เพราะใช้เก็บรายการที่เดาหมวดไม่ออก แต่เปลี่ยนชื่อได้`);
   return confirmDeleteCategoryMessage(category);
+}
+
+const TX_GONE = "รายการนี้ถูกลบไปแล้ว";
+
+async function setCategory(ctx: Context, id: string, categoryId: string): Promise<LineMessage> {
+  const web = ctx.categoriesOf(ctx.userId);
+  const tx = await web.get(id);
+  if (!tx) return text(TX_GONE);
+  const { type, amountSatang, note, occurredOn } = tx;
+  const updated = await web.update(id, { type, amountSatang, note, occurredOn, categoryId });
+  if (typeof updated === "string") return text("เปลี่ยนไม่ได้ หมวดนี้ถูกลบไปแล้ว พิมพ์ หมวด เพื่อดูหมวดที่มี");
+  const learned = note && !tx.fromBill && tx.categoryId !== categoryId;
+  return saved(ctx, updated, learned ? [`ครั้งหน้า ${note} จะลงหมวด ${updated.category} ให้เอง`] : []);
+}
+
+// ---- สลิป ----
+
+/**
+ * อ่านรูปแล้วคืนการ์ดให้ยืนยัน ยังไม่จดจนกว่าผู้ใช้จะกด เพราะโมเดลอ่านยอดผิดได้
+ * เรียกหลังตอบ 200 ให้ LINE ไปแล้ว เพราะใช้เวลาหลายวินาที
+ */
+export async function handleSlip(event: LineEvent, userId: string, services: Services): Promise<LineMessage[]> {
+  const { slips, readSlip } = services;
+  if (!readSlip || !event.message?.id) return [];
+  if (await slips.seen(event.webhookEventId)) return [];
+  const now = new Date(event.timestamp).toISOString();
+  const today = bangkokDate(event.timestamp);
+  const startOfDay = new Date(Date.parse(`${today}T00:00:00+07:00`)).toISOString();
+  if ((await slips.countSince(userId, startOfDay)) >= MAX_SLIPS_PER_DAY) {
+    return [text(`วันนี้อ่านสลิปครบ ${MAX_SLIPS_PER_DAY} ใบแล้ว พิมพ์จดเองได้ เช่น กาแฟ 65`)];
+  }
+  const reading = await readSlip(event.message.id, today);
+  if (reading === "not-a-slip") return [text("อ่านยอดจากรูปนี้ไม่ได้ ลองส่งภาพสลิปที่ชัดและเห็นยอดเต็ม หรือพิมพ์เอง เช่น กาแฟ 65")];
+  if (reading === "quota") return [text("โควตาอ่านสลิปฟรีของวันนี้หมดแล้ว ใช้ได้อีกครั้งหลัง 07:00 น. ตอนนี้พิมพ์จดเองได้ เช่น กาแฟ 65")];
+  if (reading === "failed") return [text("ตอนนี้อ่านรูปไม่ได้ ลองส่งใหม่อีกครั้ง หรือพิมพ์เอง เช่น กาแฟ 65")];
+  const [duplicate, slip] = await Promise.all([
+    slips.alreadySaved(userId, reading.ref),
+    slips.add(userId, { ...reading, occurredOn: reading.occurredOn ?? today }, event.webhookEventId, now),
+  ]);
+  const category = guessCategory(slip.note, "expense", await services.repo.listCategories(userId))?.name ?? null;
+  return [slipMessage(slip, category, { duplicate, unsureDate: reading.occurredOn === null })];
+}
+
+/** ผู้ใช้ที่ส่งรูปในแชต 1:1 เมื่อเปิดการอ่านสลิปไว้ */
+export async function slipSender(event: LineEvent, services: Services): Promise<string | null> {
+  const lineUserId = event.source?.userId;
+  if (!services.readSlip || event.type !== "message" || event.message?.type !== "image" || !isDirect(event) || !lineUserId) return null;
+  return services.repo.ensureUser(lineUserId, new Date(event.timestamp).toISOString());
+}
+
+async function saveSlip(ctx: Context, id: string, type: "income" | "expense"): Promise<LineMessage> {
+  const slip = await ctx.slips.get(ctx.userId, id);
+  if (!slip) return text("สลิปนี้หมดอายุหรือถูกข้ามไปแล้ว ส่งรูปใหม่ได้");
+  const all = await ctx.repo.listCategories(ctx.userId);
+  const tx = await ctx.repo.addTransaction({
+    id: crypto.randomUUID(),
+    userId: ctx.userId,
+    type,
+    amountSatang: slip.amountSatang,
+    categoryId: guessCategory(slip.note, type, all)?.id ?? null,
+    note: slip.note,
+    occurredOn: slip.occurredOn,
+    webhookEventId: `slip:${slip.id}`,
+    createdAt: ctx.now,
+  });
+  return saved(ctx, tx);
 }

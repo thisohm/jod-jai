@@ -100,7 +100,7 @@ select.field { padding-right: 6px; }
 section { display: grid; grid-template-columns: var(--gutter) 1fr; padding-left: 0; }
 section > div:last-child { padding-left: 2px; }
 .date { display: grid; align-content: start; justify-items: center; padding-top: 9px; line-height: 1.15; border-bottom: 1px solid var(--rule); }
-.date b { font-size: 23px; font-weight: 700; color: var(--ink); }
+.date b { font-size: 23px; font-weight: 700; color: var(--strong); }
 .date span { font-size: 12px; color: var(--muted); text-align: center; padding: 0 4px; }
 .more { display: block; margin: 16px auto; }
 </style>

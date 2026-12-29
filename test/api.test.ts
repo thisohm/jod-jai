@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BillDto, CategoryDto, MonthDto, TransactionDto, TransactionPage } from "../src/shared/api-types";
+import type { BillDto, CategoryDto, MonthDto, PlanDto, TransactionDto, TransactionPage } from "../src/shared/api-types";
 import worker from "../src/worker/index";
 import { createSession, readSession } from "../src/worker/session";
 import { at, chatAs, cron, mockLine, post } from "./helpers";
@@ -290,4 +290,114 @@ it("สรุปเดือนก่อนในแชต", async () => {
   const line = mockLine();
   await post([me.say("สรุปเดือนก่อน", at("2027-01-12T12:00"))]);
   expect((line.replies[0]![0] as any).altText).toBe("สรุป ธ.ค. 2569: รับ 0 จ่าย 50 คงเหลือ -50 บาท");
+});
+
+describe("เลิกทำ, จำหมวด, CSV และบัญชี", () => {
+  it("ลบแล้วเลิกทำได้ รวมถึงรายจ่ายจากบิล", async () => {
+    await post([me.say("เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 15", at("2027-01-12T12:00")), me.say("จ่าย ค่าเน็ต", at("2027-01-12T12:01"))]);
+    const list = async () => (await call<TransactionPage>("GET", "/transactions?date=2027-01-12")).body.items;
+    const [tx] = await list();
+    const deleted = await call("DELETE", `/transactions/${tx!.id}`);
+    expect(await list()).toEqual([]);
+    expect((await call("POST", "/transactions/restore", deleted.body, otherToken)).status).not.toBe(204);
+    expect((await call("POST", "/transactions/restore", deleted.body)).status).toBe(204);
+    expect(await list()).toEqual([tx]);
+    expect((await call("POST", "/transactions/restore", deleted.body)).status).toBe(409);
+    expect((await call("DELETE", `/transactions/${tx!.id}`, undefined, otherToken)).status).toBe(404);
+    for (const bad of [{ id: "x" }, { createdAt: "x" }, { billOccurrenceId: 5 }, { amountSatang: 0 }]) {
+      expect((await call("POST", "/transactions/restore", { ...deleted.body, ...bad })).status).toBe(400);
+    }
+  });
+
+  it("แก้หมวดแล้วครั้งหน้าลงหมวดเดิม", async () => {
+    const [tx] = (await january()).body.items;
+    await call("PATCH", `/transactions/${tx!.id}`, input({ note: "Latte", categoryId: await cat("exp-fun") }));
+    await post([me.say("latte 90", at("2027-01-20T12:00"))]);
+    expect((await call<TransactionPage>("GET", "/transactions?date=2027-01-20")).body.items[0]!.category).toBe("บันเทิง");
+    expect((await call<CategoryDto[]>("GET", "/categories")).body.find((c) => c.name === "บันเทิง")!.learned).toEqual(["latte"]);
+  });
+
+  it("CSV ใช้ลิงก์อายุสั้น มีเฉพาะของตัวเอง และกันสูตร", async () => {
+    await call("POST", "/transactions", input({ note: "=1+1", amountSatang: 1250 }));
+    const { url } = (await call("POST", "/export-link")).body;
+    const get = async (href: string) => {
+      const res = await worker.fetch(new Request(href), bindings, {} as ExecutionContext);
+      return { status: res.status, text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(await res.arrayBuffer()) };
+    };
+    const { text } = await get(url);
+    expect(text.startsWith("\uFEFFวันที่,ประเภท")).toBe(true);
+    expect(text).toContain(`2027-01-05,รายจ่าย,"","'=1+1",-12.50`);
+    expect(text).toContain('รายรับ,"เงินเดือน","เงินเดือน",30000.00');
+    expect(text).not.toContain("ชานม");
+    // token คนละวัตถุประสงค์ใช้แทนกันไม่ได้
+    const exportToken = new URL(url).searchParams.get("token")!;
+    expect((await call("GET", "/transactions", undefined, exportToken)).status).toBe(401);
+    expect((await get(`https://bot.test/api/export.csv?token=${token}`)).status).toBe(401);
+  });
+
+  it("ตั้งค่าเตือน และลบบัญชีต้องพิมพ์ยืนยัน", async () => {
+    expect((await call("PATCH", "/me", { remindTime: "25:00", remindDaily: true })).status).toBe(400);
+    await call("PATCH", "/me", { remindTime: "20:15", remindDaily: true });
+    expect((await call("GET", "/me")).body).toEqual({ remindTime: "20:15", remindDaily: true });
+    expect((await call("DELETE", "/me", {})).status).toBe(400);
+    expect((await call("DELETE", "/me", { confirm: "ลบบัญชี" })).status).toBe(204);
+    expect((await env.DB.prepare("SELECT line_user_id FROM users").all()).results).toEqual([{ line_user_id: "Uother" }]);
+  });
+});
+
+describe("วางแผนในหน้าเว็บ", () => {
+  const plan = async (auth = token) => (await call<PlanDto>("GET", "/plan", undefined, auth)).body;
+  const future = `${new Date().getFullYear() + 1}-06-15`;
+
+  it("งบ", async () => {
+    const food = await cat("exp-food");
+    expect((await call("PUT", `/budgets/${food}`, { amountSatang: 500000 })).status).toBe(204);
+    expect((await plan()).budgets).toMatchObject([{ category: "อาหาร", limit: 500000 }]);
+    expect((await call("PUT", `/budgets/${await cat("inc-salary")}`, { amountSatang: 1 })).status).toBe(400);
+    expect((await call("PUT", `/budgets/${food}`, { amountSatang: 1 }, otherToken)).status).toBe(400);
+    await call("DELETE", `/budgets/${food}`);
+    expect((await plan()).budgets).toEqual([]);
+  });
+
+  it("เป้าออม", async () => {
+    const goal = (extra = {}) => ({ name: "ญี่ปุ่น", amountSatang: 2000000, dueDate: future, ...extra });
+    expect((await call("POST", "/goals", goal())).status).toBe(201);
+    expect((await call("POST", "/goals", goal())).status).toBe(409);
+    expect((await call("POST", "/goals", goal({ name: "x", dueDate: "2020-01-01" }))).status).toBe(400);
+    const id = (await plan()).goals[0]!.id;
+    const move = (body: object, auth = token) => call("POST", `/goals/${id}/entries`, body, auth);
+    await move({ amountSatang: 50000 });
+    expect((await move({ amountSatang: 50001, withdraw: true })).status).toBe(400);
+    await move({ amountSatang: 20000, withdraw: true });
+    expect((await move({ amountSatang: 1 }, otherToken)).status).toBe(404);
+    expect((await call("PATCH", `/goals/${id}`, goal({ name: "โอซาก้า", dueDate: null }))).status).toBe(204);
+    expect((await plan()).goals).toMatchObject([{ name: "โอซาก้า", saved: 30000, dueDate: null }]);
+    await call("DELETE", `/goals/${id}`, undefined, otherToken);
+    expect((await plan()).goals).toHaveLength(1);
+    await call("DELETE", `/goals/${id}`);
+    expect((await plan()).goals).toHaveLength(0);
+  });
+
+  it("ยืมเงิน", async () => {
+    const loan = { person: "บอย", direction: "lent", amountSatang: 50000, remindOn: future };
+    expect((await call("POST", "/loans", loan)).status).toBe(201);
+    expect((await call("POST", "/loans", { ...loan, direction: "borrowed" })).status).toBe(409);
+    const id = (await plan()).loans[0]!.id;
+    expect((await call("POST", `/loans/${id}/repay`, { amountSatang: 50001 })).status).toBe(400);
+    expect((await call("POST", `/loans/${id}/repay`, { amountSatang: 1 }, otherToken)).status).toBe(404);
+    await call("POST", `/loans/${id}/repay`, { amountSatang: 20000 });
+    await call("PATCH", `/loans/${id}`, { remindOn: null });
+    expect((await plan()).loans).toMatchObject([{ person: "บอย", remaining: 30000, remindOn: null }]);
+    expect((await plan(otherToken)).loans).toEqual([]);
+  });
+
+  it("รายรับประจำ", async () => {
+    const income = { name: "เงินเดือน", amountSatang: 3000000, dueDay: 25, categoryId: await cat("inc-salary") };
+    expect((await call("POST", "/incomes", income)).status).toBe(201);
+    expect((await call("POST", "/incomes", { ...income, name: "x", categoryId: await cat("exp-food") })).status).toBe(400);
+    const id = (await plan()).incomes[0]!.id;
+    expect((await call("PATCH", `/incomes/${id}`, { ...income, dueDay: 31 }, otherToken)).status).toBe(400);
+    expect((await call("PATCH", `/incomes/${id}`, { ...income, dueDay: 31, amountSatang: 3100000 })).status).toBe(204);
+    expect((await plan()).incomes).toMatchObject([{ dueDay: 31, amount: 3100000 }]);
+  });
 });

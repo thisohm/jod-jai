@@ -34,7 +34,7 @@ export async function api<T = void>(method: string, path: string, body?: unknown
 /** เข้าสู่ระบบผ่าน LINE คืน false เมื่อกำลังพาไปหน้า login */
 export async function signIn(): Promise<boolean> {
   const { liffId } = await api<{ liffId: string }>("GET", "/config");
-  if (!liffId) throw new ApiFailure(0, "ยังไม่ได้ตั้งค่า LIFF_ID ใน wrangler.jsonc");
+  if (!liffId) throw new ApiFailure(0, "หน้าเว็บยังไม่เปิดใช้งาน แจ้งผู้ดูแลบอต");
   await liff.init({ liffId });
   if (!liff.isLoggedIn()) {
     liff.login({ redirectUri: location.href });
@@ -53,5 +53,9 @@ export async function signIn(): Promise<boolean> {
     throw error;
   }
 }
+
+/** เปิดในเบราว์เซอร์ของเครื่อง เพราะหน้าต่างใน LINE ดาวน์โหลดไฟล์ไม่ได้ */
+export const openOutside = (url: string) => liff.openWindow({ url, external: true });
+export const closeWindow = () => liff.closeWindow();
 
 export const messageOf = (error: unknown) => (error instanceof ApiFailure ? error.message : "ระบบมีปัญหา ลองใหม่อีกครั้ง");

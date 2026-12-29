@@ -4,7 +4,7 @@ import type { TxType } from "../../shared/api-types";
 import { categoryColor } from "../../shared/colors";
 import { formatBaht } from "../../shared/money";
 import { formatMonth } from "../../worker/date";
-import { setMonth, store } from "../store";
+import { go, setMonth, store } from "../store";
 
 const type = ref<TxType>("expense");
 const highest = computed(() => Math.max(1, ...(store.data?.trend.flatMap((m) => [m.income, m.expense]) ?? [])));
@@ -13,8 +13,7 @@ const total = computed(() => (type.value === "expense" ? store.data?.expense : s
 
 function show(categoryId: string | null) {
   store.filter = categoryId ?? "none";
-  store.view = "ledger";
-  scrollTo(0, 0);
+  go("ledger");
 }
 </script>
 
@@ -42,7 +41,7 @@ function show(categoryId: string | null) {
     </section>
 
     <section>
-      <div class="title"><h2>แยกตามหมวด</h2><button @click="store.view = 'categories'">จัดการหมวด</button></div>
+      <div class="title"><h2>แยกตามหมวด</h2><button @click="go('categories')">จัดการหมวด</button></div>
       <div class="segmented">
         <button :aria-pressed="type === 'expense'" @click="type = 'expense'">รายจ่าย</button>
         <button :aria-pressed="type === 'income'" @click="type = 'income'">รายรับ</button>
@@ -63,14 +62,14 @@ section { padding: 18px 16px 20px; }
 section + section { border-top: 8px solid var(--field); }
 h2 { font-size: 18px; margin-bottom: 12px; }
 .title { display: flex; justify-content: space-between; align-items: baseline; }
-.title button { min-height: 44px; margin: -10px 0; font-weight: 600; color: #2355cc; }
+.title button { min-height: 44px; margin: -10px 0; font-weight: 600; color: var(--link); }
 .trend { display: grid; grid-template-columns: repeat(6, 1fr); }
 .trend button { padding: 8px 0 6px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.trend button[aria-pressed="true"] { background: var(--field); color: var(--ink); font-weight: 700; }
+.trend button[aria-pressed="true"] { background: var(--field); color: var(--strong); font-weight: 700; }
 .bars { display: flex; justify-content: center; align-items: flex-end; gap: 3px; height: 116px; margin-bottom: 6px; }
 .bars i { width: 13px; min-height: 2px; border-radius: 3px 3px 0 0; }
 .in { background: var(--income); }
-.out { background: var(--expense); }
+.out { background: var(--spend); }
 .key { display: flex; gap: 16px; font-size: 13px; margin-top: 10px; }
 .key span { display: inline-flex; align-items: center; gap: 6px; }
 .key i { width: 11px; height: 11px; border-radius: 3px; }

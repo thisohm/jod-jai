@@ -1,30 +1,10 @@
-import type { AllowanceDto, TxType } from "../shared/api-types";
+import type { AllowanceDto, GoalDto, IncomeDto, LoanDto, TxType } from "../shared/api-types";
 import { addDays, dateInMonth, daysBetween, formatDate } from "./date";
 import { formatBaht } from "../shared/money";
 
-export interface Goal {
-  id: string;
-  name: string;
-  target: number;
-  saved: number;
-  dueDate: string | null;
-}
-
-export interface Loan {
-  id: string;
-  person: string;
-  /** lent = เขาติดเรา, borrowed = เราติดเขา */
-  direction: "lent" | "borrowed";
-  remaining: number;
-  remindOn: string | null;
-}
-
-export interface RecurringIncome {
-  id: string;
-  name: string;
-  amount: number;
-  dueDay: number;
-}
+export type Goal = GoalDto;
+export type Loan = LoanDto;
+export type RecurringIncome = IncomeDto;
 
 export interface FrequentEntry {
   type: TxType;
@@ -63,6 +43,11 @@ export function createMoneyRepo(d1: D1Database) {
   };
 
   return {
+    /** รายละเอียดลบตามด้วย ON DELETE CASCADE */
+    async deleteById(table: "goals" | "loans" | "recurring_incomes", userId: string, id: string) {
+      await d1.prepare(`DELETE FROM ${table} WHERE id = ? AND user_id = ?`).bind(id, userId).run();
+    },
+
     // ---- ใช้ได้วันละเท่าไร ----
 
     /** null เมื่อเดือนนี้ยังไม่ได้จดรายรับ เพราะคำนวณไปก็ไม่มีความหมาย */
@@ -136,7 +121,7 @@ export function createMoneyRepo(d1: D1Database) {
     async incomes(userId: string): Promise<RecurringIncome[]> {
       return (
         await d1
-          .prepare("SELECT id, name, amount_satang AS amount, due_day AS dueDay FROM recurring_incomes WHERE user_id = ? ORDER BY due_day, name")
+          .prepare("SELECT id, name, amount_satang AS amount, due_day AS dueDay, category_id AS categoryId FROM recurring_incomes WHERE user_id = ? ORDER BY due_day, name")
           .bind(userId)
           .all<RecurringIncome>()
       ).results;
@@ -163,6 +148,21 @@ export function createMoneyRepo(d1: D1Database) {
         .bind(crypto.randomUUID(), userId, income.categoryId, income.name, income.amount, income.dueDay, doneMonth)
         .run();
       return meta.changes > 0 ? first : null;
+    },
+
+    async updateIncome(
+      userId: string,
+      id: string,
+      income: { name: string; amount: number; dueDay: number; categoryId: string | null },
+    ): Promise<"ok" | "taken" | "not-found"> {
+      const all = await this.incomes(userId);
+      if (!all.some((i) => i.id === id)) return "not-found";
+      if (all.some((i) => i.id !== id && i.name.toLowerCase() === income.name.toLowerCase())) return "taken";
+      await d1
+        .prepare("UPDATE recurring_incomes SET name = ?, amount_satang = ?, due_day = ?, category_id = ? WHERE id = ? AND user_id = ?")
+        .bind(income.name, income.amount, income.dueDay, income.categoryId, id, userId)
+        .run();
+      return "ok";
     },
 
     async deleteIncome(userId: string, name: string): Promise<boolean> {
@@ -228,6 +228,16 @@ export function createMoneyRepo(d1: D1Database) {
       return meta.changes > 0;
     },
 
+    /** false เมื่อชื่อซ้ำกับเป้าอื่น */
+    async updateGoal(userId: string, id: string, goal: { name: string; target: number; dueDate: string | null }): Promise<boolean> {
+      if ((await goals(userId)).some((g) => g.id !== id && g.name.toLowerCase() === goal.name.toLowerCase())) return false;
+      await d1
+        .prepare("UPDATE goals SET name = ?, target_satang = ?, due_date = ? WHERE id = ? AND user_id = ?")
+        .bind(goal.name, goal.target, goal.dueDate, id, userId)
+        .run();
+      return true;
+    },
+
     async addToGoal(goalId: string, amount: number, date: string, eventId: string) {
       await once([
         d1
@@ -283,6 +293,11 @@ export function createMoneyRepo(d1: D1Database) {
           .prepare("INSERT INTO loan_entries (id, loan_id, amount_satang, occurred_on, event_id) VALUES (?, ?, ?, ?, ?)")
           .bind(crypto.randomUUID(), loanId, -amount, date, eventId),
       ]);
+    },
+
+    async setLoanReminder(userId: string, id: string, remindOn: string | null): Promise<boolean> {
+      const { meta } = await d1.prepare("UPDATE loans SET remind_on = ? WHERE id = ? AND user_id = ?").bind(remindOn, id, userId).run();
+      return meta.changes > 0;
     },
 
     async deleteLoan(userId: string, person: string): Promise<boolean> {

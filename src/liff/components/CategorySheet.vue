@@ -61,8 +61,9 @@ function remove() {
         <textarea v-model="keywords" class="field" rows="3" placeholder="เช่น อาหารแมว, ทรายแมว, หมอแมว" />
         <span class="muted hint">คั่นด้วยเครื่องหมายจุลภาค มีผลกับรายการที่จดหลังจากนี้</span>
       </label>
+      <p v-if="category?.learned.length" class="muted hint">จำจากที่คุณเคยแก้: {{ category.learned.join(", ") }}</p>
       <p v-if="confirming" class="muted">รายการในหมวดนี้จะย้ายไปหมวดอื่นๆ และงบของหมวดนี้จะถูกลบ</p>
-      <p v-if="problem" class="expense" role="alert">{{ problem }}</p>
+      <p v-if="problem" class="error" role="alert">{{ problem }}</p>
       <div class="actions">
         <button v-if="category?.removable" type="button" class="danger" :disabled="busy" @click="remove">{{ confirming ? "กดอีกครั้งเพื่อลบ" : "ลบ" }}</button>
         <button class="primary" :disabled="busy">{{ category ? "บันทึก" : "เพิ่มหมวด" }}</button>

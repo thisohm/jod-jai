@@ -5,6 +5,7 @@ import { formatBaht } from "../../shared/money";
 import { daysBetween, formatDate } from "../../worker/date";
 import { loadBills, store, today } from "../store";
 import BillSheet from "./BillSheet.vue";
+import PlanHeader from "./PlanHeader.vue";
 import PaySheet from "./PaySheet.vue";
 
 const editing = ref<null | { bill: BillDto | null }>(null);
@@ -26,12 +27,10 @@ function due(bill: BillDto): { text: string; tone: string } {
 </script>
 
 <template>
-  <header>
-    <h1>บิล</h1>
-    <p v-if="store.bills">
-      {{ soon.length === 0 ? "ไม่มีบิลต้องจ่ายใน 7 วันนี้" : `ต้องจ่ายใน 7 วัน ${soon.length} บิล${total ? ` รวม ${formatBaht(total)} บาท` : ""}` }}
-    </p>
-  </header>
+  <PlanHeader
+    title="บิล"
+    :detail="!store.bills ? '' : soon.length === 0 ? 'ไม่มีบิลต้องจ่ายใน 7 วันนี้' : `ต้องจ่ายใน 7 วัน ${soon.length} บิล${total ? ` รวม ${formatBaht(total)} บาท` : ''}`"
+  />
 
   <div v-if="store.billsError" class="note" role="alert">
     <strong>โหลดบิลไม่ได้</strong>{{ store.billsError }}
@@ -56,7 +55,7 @@ function due(bill: BillDto): { text: string; tone: string } {
       <div class="actions">
         <span class="due" :class="due(bill).tone">{{ due(bill).text }}</span>
         <button class="quiet" @click="editing = { bill }">แก้ไข</button>
-        <button v-if="bill.next" class="primary" @click="paying = bill">จ่ายแล้ว</button>
+        <button v-if="bill.next" :class="due(bill).tone ? 'primary' : 'quiet'" @click="paying = bill">จ่ายแล้ว</button>
       </div>
     </article>
     <button class="quiet add" @click="editing = { bill: null }">เพิ่มบิล</button>
@@ -67,9 +66,6 @@ function due(bill: BillDto): { text: string; tone: string } {
 </template>
 
 <style scoped>
-header { background: var(--ink); color: #fff; padding: 18px 18px 20px; }
-h1 { font-size: 22px; }
-header p { color: var(--ink-soft); font-size: 15px; }
 article { padding: 14px 16px; border-bottom: 1px solid var(--rule); }
 .info { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; width: 100%; text-align: left; font-size: 17px; }
 .info b { overflow-wrap: anywhere; }
@@ -81,7 +77,7 @@ article { padding: 14px 16px; border-bottom: 1px solid var(--rule); }
 .actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .actions button { min-height: 44px; }
 .due { margin-right: auto; font-weight: 600; font-size: 14px; color: var(--muted); }
-.due.near { color: #8a5a00; }
-.due.late { color: var(--expense); }
+.due.near { color: var(--near); }
+.due.late { color: var(--danger); }
 .add { margin: 16px; }
 </style>

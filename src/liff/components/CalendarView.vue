@@ -4,7 +4,7 @@ import type { TransactionDto, TransactionPage } from "../../shared/api-types";
 import { formatBaht } from "../../shared/money";
 import { dateInMonth, formatDate } from "../../worker/date";
 import { api, messageOf } from "../api";
-import { openNew, store, today, WEEKDAYS, weekdayIndex } from "../store";
+import { go, openNew, store, today, WEEKDAYS, weekdayIndex } from "../store";
 import EntryRow from "./EntryRow.vue";
 
 const compact = (satang: number) => {
@@ -89,7 +89,7 @@ watch(
 
   <section v-if="selected" aria-live="polite">
     <h2>{{ formatDate(store.day) }}</h2>
-    <button v-for="bill in selected.bills" :key="bill.id" class="due" :class="{ paid: bill.paid }" @click="store.view = 'bills'">
+    <button v-for="bill in selected.bills" :key="bill.id" class="due" :class="{ paid: bill.paid }" @click="go('bills')">
       <i class="bill" :class="{ open: !bill.paid }" />
       <span>{{ bill.name }}{{ bill.installment ? ` งวด ${bill.installment}` : "" }} {{ bill.paid ? "จ่ายแล้ว" : "ครบกำหนด" }}</span>
       <b>{{ bill.amountSatang === null ? "ยอดไม่คงที่" : formatBaht(bill.amountSatang) }}</b>
@@ -103,16 +103,15 @@ watch(
 <style scoped>
 .grid { display: grid; grid-template-columns: repeat(7, 1fr); }
 .head { padding: 10px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); text-align: center; }
-.head span:first-child { color: var(--expense); }
 .cell, .blank { min-height: 66px; border-top: 1px solid var(--rule); }
 .cell { position: relative; display: flex; flex-direction: column; align-items: stretch; padding: 5px 4px 4px; text-align: right; font-size: 11.5px; line-height: 1.3; font-weight: 600; background: rgb(255 197 61 / var(--heat)); overflow: hidden; }
 .cell + .cell { border-left: 1px solid var(--rule); }
 .day { display: flex; justify-content: space-between; align-items: center; flex-direction: row-reverse; font-size: 15px; font-weight: 600; margin-bottom: auto; }
-.today .day { color: var(--expense); font-weight: 700; }
-.cell[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--ink); }
+.today .day { color: var(--link); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.cell[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--strong); }
 .spent { color: var(--text); }
 .bill { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--muted); }
-.bill.open { background: var(--expense); border-color: var(--expense); }
+.bill.open { background: var(--danger); border-color: var(--danger); }
 .key { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 14px; font-size: 13px; border-top: 1px solid var(--rule); }
 .key span { display: inline-flex; align-items: center; gap: 6px; }
 .swatch { width: 14px; height: 14px; border-radius: 3px; background: var(--marigold); }

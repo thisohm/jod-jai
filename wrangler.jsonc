@@ -15,7 +15,9 @@
 		"crons": ["*/15 * * * *"]
 	},
 	// LIFF ID จาก LINE Login channel (ไม่ใช่ความลับ) เว้นว่างไว้ ปุ่มที่เปิดหน้าเว็บจะไม่แสดง
-	"vars": { "LIFF_ID": "2013476230-A5i1uytJ" },
+	// SLIP_MODEL คือโมเดลอ่านสลิปของ Workers AI เว้นว่างเพื่อปิดการอ่านสลิป
+	"vars": { "LIFF_ID": "2013476230-A5i1uytJ", "SLIP_MODEL": "@cf/google/gemma-4-26b-a4b-it" },
+	"ai": { "binding": "AI" },
 	"assets": {
 		"directory": "./dist/liff",
 		"not_found_handling": "single-page-application",
@@ -38,7 +40,8 @@
 					"LINE_CHANNEL_ACCESS_TOKEN"
 				]
 			},
-			"vars": { "LIFF_ID": "" },
+			"vars": { "LIFF_ID": "", "SLIP_MODEL": "@cf/google/gemma-4-26b-a4b-it" },
+			"ai": { "binding": "AI" },
 			"d1_databases": [
 				{
 					"binding": "DB",

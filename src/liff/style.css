@@ -9,10 +9,42 @@
   --field: #f1f4fb;
   --marigold: #ffc53d;
   --income: #0e7a56;
-  --expense: #c93a32;
+  /* แดงใช้เตือนเท่านั้น รายจ่ายปกติใช้สีตัวอักษร */
+  --danger: #c93a32;
+  --near: #8a5a00;
+  /* แท่งและแถบของรายจ่าย ตัดกับพื้นเกิน 3:1 */
+  --spend: #b97400;
+  --strong: #16224a;
+  --link: #2355cc;
+  --header: #16224a;
+  --raised: #fff;
+  --toast: #16224a;
+  --on: #16224a;
+  --on-text: #fff;
   --gutter: 64px;
   --nav: calc(68px + env(safe-area-inset-bottom));
-  color-scheme: light;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e8ecf8;
+    --muted: #a5afcc;
+    --rule: #2b375e;
+    --margin: #9c5d59;
+    --paper: #131b35;
+    --field: #202b4f;
+    --income: #5fd3a6;
+    --danger: #ff9a92;
+    --near: #ffc53d;
+    --spend: #e0a234;
+    --strong: #fff;
+    --link: #8fb0ff;
+    --header: #0c1228;
+    --raised: #3a4878;
+    --toast: #3a4878;
+    --on: #ffc53d;
+    --on-text: #16224a;
+  }
 }
 * { box-sizing: border-box; margin: 0; }
 html { -webkit-text-size-adjust: 100%; }
@@ -23,14 +55,15 @@ button { border: 0; background: none; padding: 0; cursor: pointer; touch-action:
 #app { max-width: 560px; margin: 0 auto; min-height: 100dvh; padding-bottom: calc(var(--nav) + 24px); }
 
 .income { color: var(--income); }
-.expense { color: var(--expense); }
+.expense { color: var(--text); }
+.error { color: var(--danger); }
 .muted { color: var(--muted); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
 
 .primary, .quiet, .danger { min-height: 48px; border-radius: 10px; padding: 0 18px; font-weight: 700; }
 .primary { background: var(--marigold); color: var(--ink); }
 .quiet { background: var(--field); }
-.danger { color: var(--expense); }
+.danger { color: var(--danger); }
 button:disabled { opacity: .5; cursor: default; }
 
 .field { width: 100%; min-height: 48px; border: 0; border-radius: 10px; background: var(--field); padding: 10px 14px; }
@@ -44,7 +77,7 @@ label.stack .field { font-weight: 400; }
 
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--field); border-radius: 10px; padding: 4px; }
 .segmented button { min-height: 40px; border-radius: 7px; font-weight: 600; color: var(--muted); }
-.segmented button[aria-pressed="true"] { background: #fff; color: var(--text); box-shadow: 0 1px 2px rgb(22 34 74 / .16); }
+.segmented button[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px rgb(22 34 74 / .16); }
 
 /* แถวรายการ ใช้ทั้งในสมุดและปฏิทิน */
 .entry { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; text-align: left; padding: 11px 18px 10px 14px; border-bottom: 1px solid var(--rule); }
@@ -59,7 +92,7 @@ label.stack .field { font-weight: 400; }
 .sheet legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips button { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 14px; border-radius: 10px; background: var(--field); font-weight: 600; font-size: 15px; }
-.chips button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.chips button[aria-pressed="true"] { background: var(--on); color: var(--on-text); }
 .sheet .actions { display: flex; gap: 10px; }
 .sheet .actions .primary { flex: 1; }
 .sheet .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

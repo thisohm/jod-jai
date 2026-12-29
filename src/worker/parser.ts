@@ -26,6 +26,8 @@ export type ParsedMessage =
   | { kind: "summary"; period: "day" | "month" | "last-month" }
   | { kind: "delete-last" }
   | { kind: "help" }
+  | { kind: "unknown" }
+  | { kind: "delete-account" }
   | { kind: "invalid-amount" }
   | Entry
   | { kind: "multi"; entries: Entry[] }
@@ -76,6 +78,9 @@ const COMMANDS = new Map<string, ParsedMessage>([
   ["สรุปวันนี้", { kind: "summary", period: "day" }],
   ["ลบล่าสุด", { kind: "delete-last" }],
   ["วิธีใช้", { kind: "help" }],
+  ["ช่วยด้วย", { kind: "help" }],
+  ["help", { kind: "help" }],
+  ["ลบบัญชี", { kind: "delete-account" }],
   ["บิล", { kind: "list-bills" }],
   ["งบ", { kind: "list-budgets" }],
   ["เพิ่มบิล", { kind: "add-bill-help" }],
@@ -224,7 +229,7 @@ function parseMulti(text: string): ParsedMessage | null {
   const entries: Entry[] = [];
   let day = 0;
   // มียอดอยู่ก่อนส่วนสุดท้าย แปลว่าตั้งใจจดหลายรายการ ถ้าจดเป็นรายการเดียวยอดนั้นจะหายไปเงียบๆ
-  const isList = byLine || parts.slice(0, -1).some((p) => dayWord(p) === undefined && (parsePrefixed(p) ?? parseEntry(p)).kind !== "help");
+  const isList = byLine || parts.slice(0, -1).some((p) => dayWord(p) === undefined && (parsePrefixed(p) ?? parseEntry(p)).kind !== "unknown");
   for (const part of parts) {
     const word = dayWord(part);
     if (word !== undefined) {
@@ -331,7 +336,7 @@ function parseEntry(input: string): ParsedMessage {
   if (type === "income") text = text.slice(1);
 
   const last = [...text.matchAll(/\d[\d,]*(?:\.\d+)*/g)].at(-1);
-  if (!last) return { kind: "help" };
+  if (!last) return { kind: "unknown" };
   const amountSatang = toSatang(last[0].replace(/,+$/, ""));
   if (amountSatang === null) return { kind: "invalid-amount" };
 

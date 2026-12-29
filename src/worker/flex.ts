@@ -19,6 +19,7 @@ export const color = {
   incomeSoft: "#E2F4EC",
   expense: "#C93A32",
   expenseSoft: "#FCEAE8",
+  link: "#2355CC",
   warn: "#8A5A00",
   warnSoft: "#FFF3D6",
 } as const;

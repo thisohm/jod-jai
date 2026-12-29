@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  billListMessage, categoryListMessage, confirmDeleteCategoryMessage, budgetListMessage, budgetSetMessage, deletedMessage, HELP, logNudgeMessage, noBillsMessage,
+  billListMessage, categoryListMessage, confirmDeleteAccountMessage, confirmDeleteCategoryMessage, pickCategoryMessage, slipMessage, unknownMessage, welcomeMessage, budgetListMessage, budgetSetMessage, deletedMessage, HELP, logNudgeMessage, noBillsMessage,
   savedMessage, settingsMessage, summaryMessage,
 } from "../src/worker/messages";
 import {
@@ -26,6 +26,12 @@ const allowance = { income: amount, expense: 1, saved: 1, lent: -1, bills: 1, va
 const month = (expense: number) => ({ month: "2027-01-01", summary: { income: 1, expense, expenseByCategory: expense ? categories : [] } });
 
 const messages = {
+  pickCategory: pickCategoryMessage({ id: crypto.randomUUID(), note: long, categoryId: "x" }, Array.from({ length: 50 }, (_, i) => ({ id: `${crypto.randomUUID()}:exp-transport${i}`, name: long.slice(0, 30) }))),
+  slip: slipMessage({ id: crypto.randomUUID(), amountSatang: 9_999_999_999, occurredOn: "2027-01-15", note: long }, "อาหาร", { duplicate: true, unsureDate: true }),
+  slipBare: slipMessage({ id: "x", amountSatang: 1, occurredOn: "2027-01-15", note: null }, null, { duplicate: false, unsureDate: false }),
+  welcome: welcomeMessage("https://x.test/privacy.html"),
+  unknown: unknownMessage(),
+  deleteAccount: confirmDeleteAccountMessage(crypto.randomUUID()),
   categories: categoryListMessage(`เปลี่ยน ${long.slice(0, 30)} เป็น x แล้ว`, Array.from({ length: 50 }, (_, i) => ({ name: long.slice(0, 30), type: i % 2 ? "income" : "expense" })), web),
   confirmDelete: confirmDeleteCategoryMessage({ id: `${crypto.randomUUID()}:exp-food`, name: long.slice(0, 30) }),
   allowance: allowanceMessage(allowance, "2027-01-15"),
@@ -34,7 +40,7 @@ const messages = {
   many: savedManyMessage(Array.from({ length: 20 }, () => tx), "e".repeat(40), allowance),
   compare: compareMessage(month(2000), month(0)),
   compareEmpty: compareMessage({ ...month(0), summary: { income: 0, expense: 0, expenseByCategory: [] } }, month(1)),
-  incomes: incomeListMessage([{ id: "1", name: long.slice(0, 40), amount, dueDay: 31 }], "หมายเหตุ"),
+  incomes: incomeListMessage([{ id: "1", name: long.slice(0, 40), amount, dueDay: 31, categoryId: null }], "หมายเหตุ"),
   incomesEmpty: incomeListMessage([]),
   goals: goalListMessage(goals, "2027-01-15"),
   goalOne: goalListMessage(goals.slice(0, 1), "2027-01-15"),

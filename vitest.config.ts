@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
       wrangler: { configPath: "./wrangler.jsonc" },
+      // เทสต์ใช้ AI จำลอง ไม่ต่อ Workers AI จริงจึงไม่ต้องล็อกอินและไม่กินโควตา
+      remoteBindings: false,
       miniflare: {
         bindings: {
           LINE_CHANNEL_SECRET: "test-secret",

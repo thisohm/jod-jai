@@ -2,7 +2,7 @@
 import { formatBaht } from "../../shared/money";
 import { formatMonth } from "../../worker/date";
 import type { AllowanceDto } from "../../shared/api-types";
-import { setMonth, shiftMonth, store, today } from "../store";
+import { go, setMonth, shiftMonth, store, today } from "../store";
 
 const allowanceLine = (a: AllowanceDto) =>
   a.remaining < 0
@@ -21,6 +21,9 @@ const allowanceLine = (a: AllowanceDto) =>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
       </button>
       <button v-if="!today().startsWith(store.month)" class="now" @click="setMonth(today().slice(0, 7))">เดือนนี้</button>
+      <button class="gear" aria-label="ตั้งค่า" @click="go('settings')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4" /></svg>
+      </button>
     </div>
     <dl :aria-busy="!store.data">
       <div><dt>รับ</dt><dd>{{ store.data ? formatBaht(store.data.income) : "…" }}</dd></div>
@@ -34,13 +37,15 @@ const allowanceLine = (a: AllowanceDto) =>
 </template>
 
 <style scoped>
-header { background: var(--ink); color: #fff; padding: 10px 14px 16px; }
+header { background: var(--header); color: #fff; padding: 10px 14px 16px; }
 .month { display: flex; align-items: center; }
 .month button { width: 44px; height: 44px; display: grid; place-items: center; }
 h1 { font-size: 20px; font-weight: 700; min-width: 104px; text-align: center; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.month .now { width: auto; margin-left: auto; padding: 0 12px; color: var(--marigold); font-weight: 600; }
-.daily { margin: 12px 10px 0; padding-top: 10px; border-top: 1px solid #34426f; font-weight: 600; }
+.gear { margin-left: auto; }
+.now + .gear { margin-left: 0; }
+.month .now { width: auto; margin-left: auto; padding: 0 8px; color: var(--marigold); font-weight: 600; }
+.daily { margin: 12px 10px 0; padding-top: 10px; border-top: 1px solid #3a4878; font-weight: 600; }
 .daily.short { color: #ffb4ae; }
 dl { display: grid; grid-template-columns: 1fr 1fr 1.15fr; gap: 8px; padding: 6px 10px 0; }
 dt { font-size: 13px; color: var(--ink-soft); }

@@ -1,9 +1,16 @@
 import { reactive } from "vue";
-import type { BillDto, CategoryDto, MonthDto, TransactionDto, TxType } from "../shared/api-types";
+import type { BillDto, CategoryDto, MonthDto, PlanDto, TransactionDto, TxType } from "../shared/api-types";
 import { bangkokDate, dateInMonth } from "../worker/date";
 import { api, messageOf } from "./api";
 
-export type View = "ledger" | "calendar" | "summary" | "bills" | "categories";
+export type View = "ledger" | "calendar" | "summary" | "bills" | "budgets" | "goals" | "loans" | "incomes" | "categories" | "settings";
+export const PLAN_VIEWS: { view: View; label: string }[] = [
+  { view: "bills", label: "บิล" },
+  { view: "budgets", label: "งบ" },
+  { view: "goals", label: "เป้าออม" },
+  { view: "loans", label: "ยืมเงิน" },
+  { view: "incomes", label: "รายรับประจำ" },
+];
 
 export const today = () => bangkokDate(Date.now());
 export const shiftMonth = (month: string, by: number) =>
@@ -28,7 +35,9 @@ export const store = reactive({
   /** เพิ่มขึ้นทุกครั้งที่ข้อมูลเปลี่ยน ให้หน้าที่แสดงรายการโหลดใหม่ */
   version: 0,
   editor: null as null | { tx: TransactionDto | null; date: string; type: TxType },
-  toast: "",
+  plan: null as PlanDto | null,
+  planError: "",
+  toast: null as null | { text: string; undo?: () => Promise<void> },
   loadError: "",
 });
 
@@ -66,18 +75,46 @@ export function setMonth(month: string) {
   void loadMonth();
 }
 
-export function changed(message: string) {
+export async function loadPlan() {
+  store.planError = "";
+  try {
+    store.plan = await api<PlanDto>("GET", "/plan");
+  } catch (error) {
+    store.planError = messageOf(error);
+  }
+}
+
+/** เปลี่ยนหน้าพร้อมบันทึกประวัติ ให้ปุ่มย้อนกลับของเครื่องกลับหน้าก่อนหน้า */
+export function go(view: View) {
+  if (view !== store.view) history.pushState({ view }, "");
+  store.view = view;
+  scrollTo(0, 0);
+}
+
+export function changed(message: string, undo?: () => Promise<void>) {
   store.version++;
   void loadMonth();
   void loadBills();
-  toast(message);
+  void loadPlan();
+  toast(message, undo);
 }
 
 let timer = 0;
-export function toast(message: string) {
-  store.toast = message;
+export function toast(text: string, undo?: () => Promise<void>) {
+  store.toast = { text, undo };
   clearTimeout(timer);
-  timer = window.setTimeout(() => (store.toast = ""), 2500);
+  // มีปุ่มให้กด ต้องอยู่นานพอให้อ่านและกดทัน
+  timer = window.setTimeout(() => (store.toast = null), undo ? 6000 : 2500);
+}
+
+export async function undo() {
+  const action = store.toast?.undo;
+  store.toast = null;
+  try {
+    await action?.();
+  } catch (error) {
+    toast(messageOf(error));
+  }
 }
 
 export function openNew(date?: string) {

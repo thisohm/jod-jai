@@ -2,7 +2,7 @@
 import { ref } from "vue";
 import type { CategoryDto, TxType } from "../../shared/api-types";
 import { categoryColor } from "../../shared/colors";
-import { store } from "../store";
+import { go, store } from "../store";
 import CategorySheet from "./CategorySheet.vue";
 
 const editing = ref<null | { category: CategoryDto | null; type: TxType }>(null);
@@ -14,7 +14,7 @@ const of = (type: TxType) => store.categories.filter((c) => c.type === type);
 </script>
 
 <template>
-  <header><button class="back" @click="store.view = 'summary'">กลับไปสรุป</button><h1>หมวด</h1><p>เปลี่ยนชื่อ เพิ่ม หรือลบหมวดได้ ใส่คำที่ใช้บ่อยไว้ แล้วบอตจะเลือกหมวดนั้นให้ตอนจดในแชต</p></header>
+  <header><button class="back" @click="go('summary')">กลับไปสรุป</button><h1>หมวด</h1><p>เปลี่ยนชื่อ เพิ่ม หรือลบหมวดได้ ใส่คำที่ใช้บ่อยไว้ แล้วบอตจะเลือกหมวดนั้นให้ตอนจดในแชต</p></header>
   <section v-for="group in groups" :key="group.type">
     <h2>{{ group.label }}</h2>
     <button v-for="c in of(group.type)" :key="c.id" class="row" @click="editing = { category: c, type: c.type }">
@@ -28,7 +28,7 @@ const of = (type: TxType) => store.categories.filter((c) => c.type === type);
 </template>
 
 <style scoped>
-header { background: var(--ink); color: #fff; padding: 18px 18px 20px; }
+header { background: var(--header); color: #fff; padding: 18px 18px 20px; }
 .back { min-height: 44px; margin-top: -10px; color: var(--marigold); font-weight: 600; }
 h1 { font-size: 22px; }
 header p { color: var(--ink-soft); font-size: 15px; }
@@ -39,6 +39,6 @@ h2 { font-size: 18px; }
 .row span { flex: 1; min-width: 0; display: grid; }
 .row b { font-weight: 600; }
 .row small { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row em { font-style: normal; font-weight: 600; font-size: 14px; color: #2355cc; }
+.row em { font-style: normal; font-weight: 600; font-size: 14px; color: var(--link); }
 .quiet { margin-top: 14px; }
 </style>

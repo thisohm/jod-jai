@@ -7,7 +7,7 @@ export interface LineEvent {
   webhookEventId: string;
   replyToken?: string;
   source?: { type: string; userId?: string };
-  message?: { type: string; text?: string };
+  message?: { type: string; id?: string; text?: string };
   postback?: { data: string; params?: { time?: string } };
 }
 
@@ -93,4 +93,13 @@ export async function push(
   console.error("line push failed", status);
   // 429 ลองใหม่ได้ เพราะรอบถัดไปจะเช็กโควตาก่อน
   return status === 0 || status === 429 || status >= 500 ? "retry" : "failed";
+}
+
+/** แสดงจุดกำลังพิมพ์ระหว่างอ่านสลิป ไม่ใช่ข้อความ พลาดได้โดยไม่กระทบอะไร */
+export async function showLoading(chatId: string, accessToken: string) {
+  await fetch("https://api.line.me/v2/bot/chat/loading/start", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ chatId, loadingSeconds: 30 }),
+  }).catch(() => undefined);
 }
