@@ -1,0 +1,41 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// ค่าระดับบนสุด = dev, ส่วน env.production = ตัวจริง
+	"name": "jod-jai-dev",
+	"main": "src/worker/index.ts",
+	"compatibility_date": "2026-12-01",
+	"secrets": {
+		"required": [
+			"LINE_CHANNEL_SECRET",
+			"LINE_CHANNEL_ACCESS_TOKEN"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "jod-jai-dev",
+			"database_id": "d9339a49-74e6-4a6d-8115-f1034f0a18a5",
+			"migrations_dir": "migrations"
+		}
+	],
+	"env": {
+		"production": {
+			"name": "jod-jai",
+			"secrets": {
+				"required": [
+					"LINE_CHANNEL_SECRET",
+					"LINE_CHANNEL_ACCESS_TOKEN"
+				]
+			},
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "jod-jai",
+					// แทนด้วยค่าจาก `npx wrangler d1 create jod-jai`
+					"database_id": "00000000-0000-0000-0000-000000000000",
+					"migrations_dir": "migrations"
+				}
+			]
+		}
+	}
+}

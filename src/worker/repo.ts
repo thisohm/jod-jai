@@ -1,0 +1,115 @@
+import { and, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import type { TxType } from "./parser";
+import { categories, processedEvents, transactions, users } from "./schema";
+
+export interface TxView {
+  id: string;
+  type: TxType;
+  amountSatang: number;
+  note: string | null;
+  occurredOn: string;
+  category: string | null;
+}
+
+export interface Summary {
+  income: number;
+  expense: number;
+  expenseByCategory: { name: string; total: number }[];
+}
+
+const txColumns = {
+  id: transactions.id,
+  type: transactions.type,
+  amountSatang: transactions.amountSatang,
+  note: transactions.note,
+  occurredOn: transactions.occurredOn,
+  category: categories.name,
+};
+
+/** ทุก query ที่แตะรายการต้องกรองด้วย userId เสมอ */
+export function createRepo(d1: D1Database) {
+  const db = drizzle(d1);
+
+  return {
+    async ensureUser(lineUserId: string, now: string): Promise<string> {
+      const [row] = await db
+        .insert(users)
+        .values({ id: crypto.randomUUID(), lineUserId, createdAt: now })
+        .onConflictDoUpdate({ target: users.lineUserId, set: { isFollowing: true } })
+        .returning({ id: users.id });
+      return row!.id;
+    },
+
+    async markUnfollowed(lineUserId: string) {
+      await db.update(users).set({ isFollowing: false }).where(eq(users.lineUserId, lineUserId));
+    },
+
+    listCategories(userId: string) {
+      return db.select().from(categories).where(or(isNull(categories.userId), eq(categories.userId, userId)));
+    },
+
+    /** event เดิมที่ส่งซ้ำจะได้รายการเดิมกลับไป ไม่สร้างใหม่ */
+    async addTransaction(tx: typeof transactions.$inferInsert & { webhookEventId: string }): Promise<TxView> {
+      await db.insert(transactions).values(tx).onConflictDoNothing({ target: transactions.webhookEventId });
+      const [row] = await db
+        .select(txColumns)
+        .from(transactions)
+        .leftJoin(categories, eq(categories.id, transactions.categoryId))
+        .where(and(eq(transactions.webhookEventId, tx.webhookEventId), eq(transactions.userId, tx.userId)));
+      if (!row) throw new Error("transaction missing after insert");
+      return row;
+    },
+
+    async deleteTransaction(userId: string, id: string): Promise<boolean> {
+      const rows = await db
+        .delete(transactions)
+        .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+        .returning({ id: transactions.id });
+      return rows.length > 0;
+    },
+
+    /** คืน "duplicate" เมื่อ event นี้เคยลบไปแล้ว */
+    async deleteLatest(userId: string, eventId: string, now: string): Promise<TxView | "duplicate" | null> {
+      const [seen] = await db.select().from(processedEvents).where(eq(processedEvents.id, eventId));
+      if (seen) return "duplicate";
+      const [latest] = await db
+        .select(txColumns)
+        .from(transactions)
+        .leftJoin(categories, eq(categories.id, transactions.categoryId))
+        .where(eq(transactions.userId, userId))
+        .orderBy(desc(transactions.createdAt), desc(sql`${transactions}.rowid`))
+        .limit(1);
+      if (!latest) return null;
+      // batch เป็น transaction เดียว: ถ้า event ซ้ำเข้ามาพร้อมกัน insert จะชน PK และไม่มีอะไรถูกลบ
+      await db.batch([
+        db.insert(processedEvents).values({ id: eventId, createdAt: now }),
+        db.delete(transactions).where(and(eq(transactions.id, latest.id), eq(transactions.userId, userId))),
+      ]);
+      return latest;
+    },
+
+    async summarize(userId: string, from: string, to: string): Promise<Summary> {
+      const total = sql<number>`sum(${transactions.amountSatang})`;
+      const rows = await db
+        .select({ type: transactions.type, name: categories.name, total })
+        .from(transactions)
+        .leftJoin(categories, eq(categories.id, transactions.categoryId))
+        .where(
+          and(eq(transactions.userId, userId), gte(transactions.occurredOn, from), lte(transactions.occurredOn, to)),
+        )
+        .groupBy(transactions.type, transactions.categoryId)
+        .orderBy(desc(total));
+      const sum = (type: TxType) => rows.reduce((n, r) => (r.type === type ? n + r.total : n), 0);
+      return {
+        income: sum("income"),
+        expense: sum("expense"),
+        expenseByCategory: rows
+          .filter((r) => r.type === "expense")
+          .map((r) => ({ name: r.name ?? "ไม่มีหมวด", total: r.total })),
+      };
+    },
+  };
+}
+
+export type Repo = ReturnType<typeof createRepo>;
