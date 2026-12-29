@@ -132,3 +132,69 @@ describe("หมวดและบัญชีในแชต", () => {
     expect(await all("SELECT * FROM users")).toHaveLength(2);
   });
 });
+
+describe("เลิกทำในแชต", () => {
+  const notes = async () => (await all("SELECT note FROM transactions ORDER BY rowid")).map((r) => r.note).sort();
+
+  it("ลบจากการ์ด ลบล่าสุด และลบทั้งชุด นำกลับมาได้ครั้งเดียวเฉพาะเจ้าของ", async () => {
+    await post([me.say("กาแฟ 65", at("2027-01-10T09:00"))]);
+    await post([me.press(action("delete&id"), at("2027-01-10T09:01"))]);
+    expect(await notes()).toEqual([]);
+    const undo = action("undo");
+    await post([other.press(undo, at("2027-01-10T09:02"))]);
+    expect(await notes()).toEqual([]);
+    await post([me.press(undo, at("2027-01-10T09:03"))]);
+    expect(lastReply()).toContain("นำรายการกลับมาแล้ว");
+    await post([me.press(undo, at("2027-01-10T09:04"))]);
+    expect(lastReply()).toContain("เลิกทำไปแล้ว");
+    expect(await notes()).toEqual(["กาแฟ"]);
+
+    await post([me.say("ข้าว 50, BTS 44", at("2027-01-10T09:05"))]);
+    const batch = action("delete-batch");
+    await post([me.press(batch, at("2027-01-10T09:06"))]);
+    await post([me.press(action("undo"), at("2027-01-10T09:07"))]);
+    expect(await notes()).toEqual(["BTS", "กาแฟ", "ข้าว"]);
+    // ปุ่มลบทั้งชุดเดิมยังใช้ได้หลังนำกลับมา
+    await post([me.press(batch, at("2027-01-10T09:08"))]);
+    expect(await notes()).toEqual(["กาแฟ"]);
+    await post([me.say("ลบล่าสุด", at("2027-01-10T09:09"))]);
+    await post([me.press(action("undo"), at("2027-01-10T09:10"))]);
+    expect(await notes()).toEqual(["กาแฟ"]);
+  });
+
+  it("รายจ่ายจากบิลกลับมาพร้อมปิดงวด หมวดที่ถูกลบไปลงอื่นๆ และหมดเวลาหลัง 1 วัน", async () => {
+    await post([me.say("เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 15", at("2027-01-10T09:00")), me.say("จ่าย ค่าเน็ต", at("2027-01-10T09:01"))]);
+    const paid = () => all("SELECT status FROM bill_occurrences WHERE due_date = '2027-01-15'");
+    await post([me.say("ลบล่าสุด", at("2027-01-10T09:02"))]);
+    expect(await paid()).toEqual([{ status: "open" }]);
+    const undo = action("undo");
+    await env.DB.prepare("DELETE FROM categories WHERE id LIKE '%:exp-home'").run();
+    await post([me.press(undo, at("2027-01-10T09:03"))]);
+    expect(await paid()).toEqual([{ status: "paid" }]);
+    expect(lastReply()).toContain("อื่นๆ");
+
+    await post([me.say("ลบล่าสุด", at("2027-01-10T09:04"))]);
+    const late = action("undo");
+    await cron(at("2027-01-11T09:15"));
+    await post([me.press(late, at("2027-01-11T09:16"))]);
+    expect(lastReply()).toContain("นานเกิน 1 วัน");
+  });
+});
+
+describe("แก้สลิปก่อนจด", () => {
+  it("เติมข้อความที่อ่านได้ ส่งแล้วลงวันตามสลิป และเตือนเมื่อยอดกับวันซ้ำ", async () => {
+    await post([me.image(at("2027-01-10T09:00"))], ai(answer));
+    const draft = /"fillInText":"([^"]+)"/.exec(lastReply())![1]!;
+    expect(draft).toBe("ร้านกาแฟดี 1,250.50 วันที่ 9/1");
+    await post([me.say(draft, at("2027-01-10T09:01"))]);
+    expect(await all("SELECT note, amount_satang, occurred_on FROM transactions")).toEqual([{ note: "ร้านกาแฟดี", amount_satang: 125050, occurred_on: "2027-01-09" }]);
+    await post([me.image(at("2027-01-10T09:02"))], ai({ ...answer, ref: "" }));
+    expect(lastReply()).toContain("มีรายการยอดนี้แล้ว: ร้านกาแฟดี");
+  });
+
+  it("วันที่ไม่มีปีคือครั้งล่าสุดที่ผ่านมา และวันที่ไม่มีจริงไม่จด", async () => {
+    await post([me.say("ข้าว 50 วันที่ 31/12", at("2027-01-10T09:00")), me.say("ข้าว 60 วันที่ 31/2", at("2027-01-10T09:01"))]);
+    expect(lastReply()).toContain("ไม่มีวันที่นี้");
+    expect(await all("SELECT occurred_on FROM transactions")).toEqual([{ occurred_on: "2026-12-31" }]);
+  });
+});

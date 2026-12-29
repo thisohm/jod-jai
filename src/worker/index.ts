@@ -68,6 +68,7 @@ export default {
     try {
       await runReminders(createBillRepo(env.DB), createMoneyRepo(env.DB), env.LINE_CHANNEL_ACCESS_TOKEN, controller.scheduledTime);
       await createSlipRepo(env.DB).cleanUp(controller.scheduledTime);
+      await createRepo(env.DB).cleanTrash(controller.scheduledTime);
     } catch (error) {
       console.error("reminder run failed", error instanceof Error ? error.name : "unknown");
       throw new Error("reminder run failed");

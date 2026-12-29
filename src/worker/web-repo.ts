@@ -93,7 +93,7 @@ export function createWebRepo(d1: D1Database, userId: string) {
     },
 
     /** คืนรายการที่เพิ่งลบ ถ้ามาจากบิลต้องปิดงวดนั้นอีกครั้ง */
-    async restore(tx: DeletedTransaction): Promise<"ok" | "bad-category" | "bill-paid"> {
+    async restore(tx: DeletedTransaction & { webhookEventId?: string | null }): Promise<"ok" | "bad-category" | "bill-paid"> {
       if (!(await categoryFits(tx.categoryId, tx.type))) return "bad-category";
       const insert = db.insert(transactions).values({ ...tx, userId }).onConflictDoNothing();
       if (!tx.billOccurrenceId) {

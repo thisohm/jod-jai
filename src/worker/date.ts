@@ -52,6 +52,14 @@ export function resolveDate(today: string, day: number, month: number, year?: nu
   return date && date >= today ? date : exact(thisYear + 1);
 }
 
+/** วันที่ day/month ครั้งล่าสุดที่ผ่านมาหรือวันนี้ ใช้กับการจดย้อนหลัง */
+export function resolvePastDate(today: string, day: number, month: number, year?: number): string | null {
+  if (year !== undefined) return resolveDate(today, day, month, year);
+  const thisYear = Number(today.slice(0, 4));
+  const date = resolveDate(today, day, month, thisYear);
+  return date && date <= today ? date : resolveDate(today, day, month, thisYear - 1);
+}
+
 /** เวลา HH:MM ตามเวลาไทย */
 export function bangkokTime(epochMs: number): string {
   return new Date(epochMs + BANGKOK_OFFSET_MS).toISOString().slice(11, 16);

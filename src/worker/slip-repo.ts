@@ -43,6 +43,14 @@ export function createSlipRepo(d1: D1Database) {
       return row !== null;
     },
 
+    /** รายการยอดเดียวกันในวันเดียวกัน อาจพิมพ์จดไปก่อนแล้ว */
+    async sameAmount(userId: string, amountSatang: number, date: string): Promise<{ note: string | null } | null> {
+      return d1
+        .prepare("SELECT note FROM transactions WHERE user_id = ? AND amount_satang = ? AND occurred_on = ? LIMIT 1")
+        .bind(userId, amountSatang, date)
+        .first<{ note: string | null }>();
+    },
+
     async get(userId: string, id: string): Promise<Slip | null> {
       return d1
         .prepare("SELECT id, amount_satang AS amountSatang, occurred_on AS occurredOn, note FROM slips WHERE id = ? AND user_id = ?")

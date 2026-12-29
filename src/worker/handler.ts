@@ -3,7 +3,7 @@ import { formatBaht } from "../shared/money";
 import type { AllowanceDto } from "../shared/api-types";
 import type { BillRepo } from "./bill-repo";
 import { type Category, guessBillCategory, guessCategory, isOther } from "./categories";
-import { bangkokDate, dateInMonth, formatDate, monthlyDueDates, resolveDate } from "./date";
+import { bangkokDate, dateInMonth, formatDate, monthlyDueDates, resolveDate, resolvePastDate } from "./date";
 import type { LineEvent, LineMessage, QuickReply } from "./line";
 import {
   billListMessage,
@@ -16,6 +16,7 @@ import {
   welcomeMessage,
   budgetListMessage,
   budgetSetMessage,
+  deletedManyMessage,
   deletedMessage,
   HELP,
   noBillsMessage,
@@ -133,7 +134,7 @@ async function quickReplies(ctx: Context): Promise<QuickReply | null> {
       const parsed = parseMessage(message);
       const same = parsed.kind === "entry" ? parsed : null;
       return (
-        same?.note === entry.note && same.type === entry.type && same.amountSatang === entry.amountSatang && same.dayOffset === 0
+        same?.note === entry.note && same.type === entry.type && same.amountSatang === entry.amountSatang && same.dayOffset === 0 && !same.date
       );
     })
     .slice(0, 6)
@@ -152,7 +153,9 @@ async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | nu
     const id = data.get("id");
     if (!id) return null;
     if (data.get("action") === "delete") {
-      return text((await ctx.repo.deleteTransaction(ctx.userId, id)) ? "ลบรายการแล้ว" : "รายการนี้ถูกลบไปแล้ว");
+      const tx = await ctx.categoriesOf(ctx.userId).get(id);
+      if (!tx || (await ctx.repo.deleteToTrash(ctx.userId, id, ctx.eventId, ctx.now)) === 0) return text(TX_GONE);
+      return deletedMessage(tx, ctx.eventId);
     }
     if (data.get("action") === "pick-category") {
       const web = ctx.categoriesOf(ctx.userId);
@@ -175,9 +178,10 @@ async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | nu
       return text((await ctx.categoriesOf(ctx.userId).deleteCategory(id)) ? "ลบหมวดแล้ว รายการเดิมย้ายไปหมวดอื่นๆ" : "หมวดนี้ถูกลบไปแล้ว");
     }
     if (data.get("action") === "delete-batch") {
-      const count = await ctx.repo.deleteBatch(ctx.userId, id);
-      return text(count > 0 ? `ลบแล้ว ${count} รายการ` : "รายการชุดนี้ถูกลบไปแล้ว");
+      const count = await ctx.repo.deleteBatch(ctx.userId, id, ctx.eventId, ctx.now);
+      return count > 0 ? deletedManyMessage(count, ctx.eventId) : text("รายการชุดนี้ถูกลบไปแล้ว");
     }
+    if (data.get("action") === "undo") return undoDelete(ctx, id);
     if (data.get("action") === "repay") {
       const loan = (await ctx.money.loans(ctx.userId)).find((l) => l.id === id);
       return loan ? repayLoan(ctx, loan.person, null) : text("ยอดนี้เคลียร์ไปแล้ว");
@@ -218,7 +222,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
     case "delete-last": {
       const deleted = await repo.deleteLatest(userId, ctx.eventId, now);
       if (deleted === "duplicate") return null;
-      return deleted ? deletedMessage(deleted) : text("ไม่มีรายการให้ลบ");
+      return deleted ? deletedMessage(deleted, ctx.eventId) : text("ไม่มีรายการให้ลบ");
     }
     case "entry":
       return addEntry(ctx, parsed);
@@ -320,7 +324,8 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
       if (entry.kind === "entry" && entry.note) {
         const bill = await bills.findOpenBill(userId, entry.note);
         if (bill) {
-          return payBill(ctx, bill.occurrenceId, entry.amountSatang, bangkokDate(ctx.timestamp, entry.dayOffset));
+          const paidOn = entryDate(ctx, entry);
+          return paidOn ? payBill(ctx, bill.occurrenceId, entry.amountSatang, paidOn) : text(NO_SUCH_DATE);
         }
       }
       return parsed.fallback.kind === "unknown"
@@ -382,7 +387,32 @@ async function currentAllowance(ctx: Context, txs: TxView[]): Promise<AllowanceD
   return txs.some((tx) => tx.occurredOn.startsWith(month)) ? ctx.money.allowance(ctx.userId, ctx.today) : null;
 }
 
+const NO_SUCH_DATE = "ยังไม่ได้จด ไม่มีวันที่นี้ในปฏิทิน พิมพ์แบบ กาแฟ 65 วันที่ 9/1";
+
+/** วันของรายการ คืน null ถ้าผู้ใช้พิมพ์วันที่ที่ไม่มีจริง เช่น 31/2 */
+const entryDate = (ctx: Context, entry: Entry): string | null =>
+  entry.date ? resolvePastDate(ctx.today, entry.date.day, entry.date.month, entry.date.year) : bangkokDate(ctx.timestamp, entry.dayOffset);
+
+async function undoDelete(ctx: Context, trashId: string): Promise<LineMessage> {
+  const deleted = await ctx.repo.getTrash(ctx.userId, trashId);
+  if (!deleted) return text("เลิกทำไปแล้ว หรือลบไว้นานเกิน 1 วัน");
+  const web = ctx.categoriesOf(ctx.userId);
+  for (const tx of deleted) {
+    let result = await web.restore(tx);
+    // หมวดถูกลบไปหลังจากนั้น ให้ลงหมวดอื่นๆ ดีกว่าคืนไม่ได้
+    if (result === "bad-category") {
+      result = await web.restore({ ...tx, categoryId: `${ctx.userId}:${tx.type === "income" ? "inc-other" : "exp-other"}` });
+    }
+    if (result === "bill-paid") return text("นำกลับมาไม่ได้ เพราะบิลงวดนี้ถูกจ่ายหรือลบไปแล้ว");
+  }
+  await ctx.repo.emptyTrash(ctx.userId, trashId);
+  const only = deleted.length === 1 ? await web.get(deleted[0]!.id) : null;
+  return only ? saved(ctx, only, ["นำรายการกลับมาแล้ว"]) : text(`นำกลับมาแล้ว ${deleted.length} รายการ`);
+}
+
 async function addEntry(ctx: Context, entry: Extract<ParsedMessage, { kind: "entry" }>): Promise<LineMessage> {
+  const occurredOn = entryDate(ctx, entry);
+  if (!occurredOn) return text(NO_SUCH_DATE);
   const all = await ctx.repo.listCategories(ctx.userId);
   const tx = await ctx.repo.addTransaction({
     id: crypto.randomUUID(),
@@ -391,7 +421,7 @@ async function addEntry(ctx: Context, entry: Extract<ParsedMessage, { kind: "ent
     amountSatang: entry.amountSatang,
     categoryId: guessCategory(entry.note, entry.type, all)?.id ?? null,
     note: entry.note,
-    occurredOn: bangkokDate(ctx.timestamp, entry.dayOffset),
+    occurredOn,
     webhookEventId: ctx.eventId,
     createdAt: ctx.now,
   });
@@ -478,6 +508,8 @@ async function addEntries(ctx: Context, entries: Entry[]): Promise<LineMessage> 
   const open = new Set((await ctx.bills.listBills(ctx.userId, ctx.today)).map((b) => `จ่าย${b.name}`.toLowerCase()));
   const bill = entries.find((e) => e.note && open.has(e.note.replace(/^จ่าย\s*/, "จ่าย").toLowerCase()));
   if (bill) return text(`ยังไม่ได้จดสักรายการ "${bill.note}" คือการจ่ายบิล ให้พิมพ์แยกเป็นข้อความเดียว บิลจะได้ปิดด้วย`);
+  const dates = entries.map((entry) => entryDate(ctx, entry));
+  if (dates.includes(null)) return text(NO_SUCH_DATE);
   const all = await ctx.repo.listCategories(ctx.userId);
   const txs = await ctx.repo.addTransactions(
     entries.map((entry, i) => ({
@@ -487,7 +519,7 @@ async function addEntries(ctx: Context, entries: Entry[]): Promise<LineMessage> 
       amountSatang: entry.amountSatang,
       categoryId: guessCategory(entry.note, entry.type, all)?.id ?? null,
       note: entry.note,
-      occurredOn: bangkokDate(ctx.timestamp, entry.dayOffset),
+      occurredOn: dates[i]!,
       webhookEventId: `${ctx.eventId}#${i}`,
       createdAt: ctx.now,
     })),
@@ -640,12 +672,14 @@ export async function handleSlip(event: LineEvent, userId: string, services: Ser
   if (reading === "not-a-slip") return [text("อ่านยอดจากรูปนี้ไม่ได้ ลองส่งภาพสลิปที่ชัดและเห็นยอดเต็ม หรือพิมพ์เอง เช่น กาแฟ 65")];
   if (reading === "quota") return [text("โควตาอ่านสลิปฟรีของวันนี้หมดแล้ว ใช้ได้อีกครั้งหลัง 07:00 น. ตอนนี้พิมพ์จดเองได้ เช่น กาแฟ 65")];
   if (reading === "failed") return [text("ตอนนี้อ่านรูปไม่ได้ ลองส่งใหม่อีกครั้ง หรือพิมพ์เอง เช่น กาแฟ 65")];
-  const [duplicate, slip] = await Promise.all([
+  const occurredOn = reading.occurredOn ?? today;
+  const [duplicate, same, slip] = await Promise.all([
     slips.alreadySaved(userId, reading.ref),
-    slips.add(userId, { ...reading, occurredOn: reading.occurredOn ?? today }, event.webhookEventId, now),
+    slips.sameAmount(userId, reading.amountSatang, occurredOn),
+    slips.add(userId, { ...reading, occurredOn }, event.webhookEventId, now),
   ]);
   const category = guessCategory(slip.note, "expense", await services.repo.listCategories(userId))?.name ?? null;
-  return [slipMessage(slip, category, { duplicate, unsureDate: reading.occurredOn === null })];
+  return [slipMessage(slip, category, { today, duplicate, same, unsureDate: reading.occurredOn === null })];
 }
 
 /** ผู้ใช้ที่ส่งรูปในแชต 1:1 เมื่อเปิดการอ่านสลิปไว้ */

@@ -60,6 +60,8 @@ export interface Entry {
   amountSatang: number;
   note: string | null;
   dayOffset: number;
+  /** ระบุวันเอง เช่น "วันที่ 9/1" ใช้แทน dayOffset */
+  date?: DayMonth;
 }
 
 export interface DayMonth {
@@ -242,7 +244,7 @@ function parseMulti(text: string): ParsedMessage | null {
       // จุลภาคอาจเป็นส่วนหนึ่งของชื่อ เช่น "ข้าว, ไข่ 50"
       return isList ? { kind: "multi-error", line: part } : null;
     }
-    entries.push(entry.dayOffset === 0 ? { ...entry, dayOffset: day } : entry);
+    entries.push(entry.dayOffset === 0 && !entry.date ? { ...entry, dayOffset: day } : entry);
   }
   if (entries.length > MAX_ENTRIES) return { kind: "multi-error", line: `เกิน ${MAX_ENTRIES} รายการ` };
   if (entries.length === 1) return entries[0]!;
@@ -324,6 +326,12 @@ export function parseMessage(input: string): ParsedMessage {
 function parseEntry(input: string): ParsedMessage {
   let text = input;
   let dayOffset = 0;
+  let date: DayMonth | undefined;
+  const explicit = /(?:^|\s)วันที่\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?=\s|$)/.exec(text);
+  if (explicit) {
+    date = { day: Number(explicit[1]), month: Number(explicit[2]), ...(explicit[3] ? { year: Number(explicit[3]) } : {}) };
+    text = text.replace(explicit[0], " ").trim();
+  }
   for (const [word, offset] of DAY_WORDS) {
     if (text.includes(word)) {
       dayOffset = offset;
@@ -343,5 +351,5 @@ function parseEntry(input: string): ParsedMessage {
   const before = text.slice(0, last.index).replace(/฿\s*$/, "");
   const after = text.slice(last.index + last[0].length).replace(/^\s*(?:บาท|฿|\.-)/, "");
   const note = `${before} ${after}`.replace(/\s+/g, " ").trim().slice(0, MAX_NOTE);
-  return { kind: "entry", type, amountSatang, note: note || null, dayOffset };
+  return { kind: "entry", type, amountSatang, note: note || null, dayOffset, ...(date ? { date } : {}) };
 }

@@ -64,7 +64,7 @@ export const HELP: LineMessage = flex("วิธีใช้จดจ่าย: 
         ["กาแฟ 65", "รายจ่าย ระบบเลือกหมวดให้"],
         ["+30000 เงินเดือน", "ใส่ + นำหน้าเป็นรายรับ"],
         ["กาแฟ 65, ข้าว 50, BTS 44", "หลายรายการในข้อความเดียว ขึ้นบรรทัดใหม่ก็ได้"],
-        ["ค่าไฟ 1,200.50 เมื่อวาน", "ลงวันที่ย้อนหลัง"],
+        ["ค่าไฟ 1,200.50 เมื่อวาน", "ลงวันที่ย้อนหลัง หรือ กาแฟ 65 วันที่ 9/1"],
         ["ส่งรูปสลิป", "อ่านยอดให้ แล้วกดยืนยันก่อนจด"],
         ["ลบล่าสุด", "จดผิด ลบรายการล่าสุดได้"],
       ],
@@ -235,7 +235,13 @@ export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?:
   });
 }
 
-export function deletedMessage(tx: TxView): LineMessage {
+const undoChip = (undoId: string) =>
+  chip("เลิกทำ", { type: "postback", label: "เลิกทำ", data: `action=undo&id=${encodeURIComponent(undoId)}`, displayText: "เลิกทำ" });
+
+export const deletedManyMessage = (count: number, undoId: string): LineMessage =>
+  emptyMessage("ลบแล้ว", `${count} รายการ`, "กดพลาดนำกลับมาได้ภายใน 1 วัน", [undoChip(undoId)]);
+
+export function deletedMessage(tx: TxView, undoId: string): LineMessage {
   const title = tx.note ?? typeLabel(tx);
   return flex(`ลบแล้ว: ${title} ${formatBaht(tx.amountSatang)} บาท`, {
     type: "bubble",
@@ -259,6 +265,7 @@ export function deletedMessage(tx: TxView): LineMessage {
       ],
       { ...BODY, spacing: "sm" },
     ),
+    footer: footer(undoChip(undoId), chip("จดใหม่", typeAction("จดใหม่"), true)),
   });
 }
 
@@ -552,13 +559,20 @@ export function pickCategoryMessage(tx: { id: string; note: string | null; categ
 export function slipMessage(
   slip: { id: string; amountSatang: number; occurredOn: string; note: string | null },
   category: string | null,
-  warn: { duplicate: boolean; unsureDate: boolean },
+  context: { today: string; duplicate: boolean; same: { note: string | null } | null; unsureDate: boolean },
 ): LineMessage {
+  const [, month, day] = slip.occurredOn.split("-").map(Number);
+  // เติมข้อความให้แก้เฉพาะส่วนที่ผิด ส่งแล้วจดเป็นรายการปกติ
+  const draft = [slip.note, formatBaht(slip.amountSatang), slip.occurredOn === context.today ? null : `วันที่ ${day}/${month}`].filter(Boolean).join(" ");
   const save = (type: "income" | "expense", label: string, primary: boolean) =>
     chip(label, { type: "postback", label, data: `action=slip-save&type=${type}&id=${slip.id}`, displayText: label }, primary);
   const warnings = [
-    ...(warn.duplicate ? ["สลิปนี้เคยจดไปแล้ว ถ้าจดอีกครั้งยอดจะซ้ำ"] : []),
-    ...(warn.unsureDate ? ["อ่านวันที่ไม่ชัด จึงใช้วันนี้"] : []),
+    ...(context.duplicate
+      ? ["สลิปนี้เคยจดไปแล้ว ถ้าจดอีกครั้งยอดจะซ้ำ"]
+      : context.same
+        ? [`วันเดียวกันมีรายการยอดนี้แล้ว: ${context.same.note ?? "ไม่มีชื่อ"} ตรวจก่อนว่าไม่ซ้ำ`]
+        : []),
+    ...(context.unsureDate ? ["อ่านวันที่ไม่ชัด จึงใช้วันนี้"] : []),
   ];
   return flex(`อ่านสลิปได้ ${formatBaht(slip.amountSatang)} บาท กดยืนยันเพื่อจด`, {
     type: "bubble",
@@ -570,7 +584,7 @@ export function slipMessage(
         t(slip.note ?? "ไม่มีชื่อรายการ", { size: "md", weight: "bold", wrap: true }),
         t(`${formatDate(slip.occurredOn)}${category ? `, หมวด ${category}` : ""}`, { size: "sm", color: color.muted, wrap: true }),
         ...warnings.map((warning) => t(warning, { size: "sm", color: color.warn, wrap: true })),
-        t("ถ้ายอดไม่ตรง กดไม่จด แล้วพิมพ์เอง", { size: "xs", color: color.muted, wrap: true }),
+        t("ถ้าไม่ตรง กดแก้ไข แล้วแก้ข้อความก่อนส่ง", { size: "xs", color: color.muted, wrap: true }),
       ],
       { ...BODY, spacing: "sm" },
     ),
@@ -581,7 +595,8 @@ export function slipMessage(
         box(
           "horizontal",
           [
-            save("income", "เป็นรายรับ", false),
+            chip("แก้ไข", typeAction("แก้ไข", draft)),
+            save("income", "รายรับ", false),
             chip("ไม่จด", { type: "postback", label: "ไม่จด", data: `action=slip-skip&id=${slip.id}`, displayText: "ไม่จดสลิปนี้" }),
           ],
           { spacing: "md" },

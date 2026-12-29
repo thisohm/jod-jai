@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  billListMessage, categoryListMessage, confirmDeleteAccountMessage, confirmDeleteCategoryMessage, pickCategoryMessage, slipMessage, unknownMessage, welcomeMessage, budgetListMessage, budgetSetMessage, deletedMessage, HELP, logNudgeMessage, noBillsMessage,
+  billListMessage, categoryListMessage, confirmDeleteAccountMessage, confirmDeleteCategoryMessage, pickCategoryMessage, slipMessage, unknownMessage, welcomeMessage, budgetListMessage, budgetSetMessage, deletedManyMessage, deletedMessage, HELP, logNudgeMessage, noBillsMessage,
   savedMessage, settingsMessage, summaryMessage,
 } from "../src/worker/messages";
 import {
@@ -27,8 +27,8 @@ const month = (expense: number) => ({ month: "2027-01-01", summary: { income: 1,
 
 const messages = {
   pickCategory: pickCategoryMessage({ id: crypto.randomUUID(), note: long, categoryId: "x" }, Array.from({ length: 50 }, (_, i) => ({ id: `${crypto.randomUUID()}:exp-transport${i}`, name: long.slice(0, 30) }))),
-  slip: slipMessage({ id: crypto.randomUUID(), amountSatang: 9_999_999_999, occurredOn: "2027-01-15", note: long }, "อาหาร", { duplicate: true, unsureDate: true }),
-  slipBare: slipMessage({ id: "x", amountSatang: 1, occurredOn: "2027-01-15", note: null }, null, { duplicate: false, unsureDate: false }),
+  slip: slipMessage({ id: crypto.randomUUID(), amountSatang: 9_999_999_999, occurredOn: "2027-01-15", note: long }, "อาหาร", { today: "2027-01-16", duplicate: false, same: { note: long }, unsureDate: true }),
+  slipBare: slipMessage({ id: "x", amountSatang: 1, occurredOn: "2027-01-15", note: null }, null, { today: "2027-01-15", duplicate: true, same: null, unsureDate: false }),
   welcome: welcomeMessage("https://x.test/privacy.html"),
   unknown: unknownMessage(),
   deleteAccount: confirmDeleteAccountMessage(crypto.randomUUID()),
@@ -50,7 +50,8 @@ const messages = {
   HELP,
   saved: savedMessage(tx, { budget, hints: ["ก", "ข"], web }),
   savedNoNote: savedMessage({ ...tx, type: "income", note: null }),
-  deleted: deletedMessage(tx),
+  deleted: deletedMessage(tx, "e".repeat(40)),
+  deletedMany: deletedManyMessage(20, "e".repeat(40)),
   summary: summaryMessage({ income: 1, expense: 2000, expenseByCategory: categories }, "month", "2027-01-15", web),
   summaryIncomeOnly: summaryMessage({ income: 1, expense: 0, expenseByCategory: [] }, "day", "2027-01-15"),
   summaryEmpty: summaryMessage({ income: 0, expense: 0, expenseByCategory: [] }, "day", "2027-01-15"),

@@ -1,10 +1,16 @@
 // ติดตั้ง Rich Menu เป็นค่าเริ่มต้นของทุกคน แล้วลบตัวเก่าที่สคริปต์นี้เคยสร้าง
 // ใช้: npm run richmenu:dev
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { unstable_readConfig } from "wrangler";
 
 const NAME = "jod-jai";
 const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 if (!token) throw new Error("ไม่พบ LINE_CHANNEL_ACCESS_TOKEN ใน .dev.vars");
+
+const config = fileURLToPath(new URL("../wrangler.jsonc", import.meta.url));
+const { LIFF_ID } = unstable_readConfig({ config, env: process.argv[2] }).vars;
+if (!LIFF_ID) throw new Error("ใส่ LIFF_ID ใน wrangler.jsonc ก่อน เพราะเมนูมีปุ่มเปิดสมุด");
 
 const say = (text) => ({ type: "message", label: text, text });
 const area = (x, y, width, height, action) => ({ bounds: { x, y, width, height }, action });
@@ -20,7 +26,7 @@ const menu = {
     area(834, 0, 833, 620, say("สรุป")),
     area(1667, 0, 833, 620, say("บิล")),
     area(0, 620, 834, 620, say("งบ")),
-    area(834, 620, 833, 620, say("เตือน")),
+    area(834, 620, 833, 620, { type: "uri", label: "เปิดสมุด", uri: `https://liff.line.me/${LIFF_ID}` }),
     area(1667, 620, 833, 620, say("วิธีใช้")),
   ],
 };

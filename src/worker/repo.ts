@@ -2,6 +2,7 @@ import { and, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { TxType } from "./parser";
 import { billOccurrences, categories, processedEvents, transactions, users } from "./schema";
+import type { DeletedTransaction } from "../shared/api-types";
 import { loadCategories } from "./category-repo";
 
 export interface TxView {
@@ -47,9 +48,41 @@ const reopenOccurrence = (db: ReturnType<typeof drizzle>, userId: string, txId: 
       ),
     );
 
+export type TrashedTransaction = DeletedTransaction & { webhookEventId: string | null };
+
 /** ทุก query ที่แตะรายการต้องกรองด้วย userId เสมอ */
 export function createRepo(d1: D1Database) {
   const db = drizzle(d1);
+
+  /** where ต้องเป็นค่าคงที่ในโค้ดเท่านั้น ค่าจากผู้ใช้ส่งผ่าน params */
+  const removeToTrash = async (
+    userId: string,
+    where: string,
+    params: string[],
+    eventId: string,
+    now: string,
+    before: D1PreparedStatement[] = [],
+  ): Promise<number> => {
+    const matching = `FROM transactions WHERE user_id = ? AND ${where}`;
+    const results = await d1.batch([
+      ...before,
+      d1
+        .prepare(
+          `INSERT INTO trash (id, user_id, data, created_at)
+           SELECT ?, ?, json_group_array(json_object('id', id, 'type', type, 'amountSatang', amount_satang, 'note', note,
+             'occurredOn', occurred_on, 'categoryId', category_id, 'billOccurrenceId', bill_occurrence_id,
+             'webhookEventId', webhook_event_id, 'createdAt', created_at)), ?
+           ${matching} HAVING count(*) > 0`,
+        )
+        .bind(eventId, userId, now, userId, ...params),
+      // ลบรายจ่ายที่มาจากบิล ต้องเปิดงวดนั้นกลับมาด้วย
+      d1
+        .prepare(`UPDATE bill_occurrences SET status = 'open', paid_at = NULL WHERE id IN (SELECT bill_occurrence_id ${matching})`)
+        .bind(userId, ...params),
+      d1.prepare(`DELETE ${matching}`).bind(userId, ...params),
+    ]);
+    return results.at(-1)!.meta.changes;
+  };
 
   return {
     async ensureUser(lineUserId: string, now: string): Promise<string> {
@@ -110,12 +143,25 @@ export function createRepo(d1: D1Database) {
       return rows.sort((a, b) => order.get(a.event!)! - order.get(b.event!)!).map(({ event, ...tx }) => tx);
     },
 
-    async deleteBatch(userId: string, eventId: string): Promise<number> {
-      const rows = await db
-        .delete(transactions)
-        .where(and(eq(transactions.userId, userId), batchOf(eventId)))
-        .returning({ id: transactions.id });
-      return rows.length;
+    /** ลบรายการจากแชต คืนจำนวนที่ลบ กด เลิกทำ ได้ด้วย eventId */
+    deleteToTrash: (userId: string, id: string, eventId: string, now: string) => removeToTrash(userId, "id = ?", [id], eventId, now),
+
+    deleteBatch: (userId: string, batchEventId: string, eventId: string, now: string) =>
+      // ขอบเขตเดียวกับ batchOf
+      removeToTrash(userId, "webhook_event_id >= ? AND webhook_event_id < ?", [`${batchEventId}#`, `${batchEventId}$`], eventId, now),
+
+    async getTrash(userId: string, id: string): Promise<TrashedTransaction[] | null> {
+      const data = await d1.prepare("SELECT data FROM trash WHERE id = ? AND user_id = ?").bind(id, userId).first<string>("data");
+      return data ? JSON.parse(data) : null;
+    },
+
+    async emptyTrash(userId: string, id: string) {
+      await d1.prepare("DELETE FROM trash WHERE id = ? AND user_id = ?").bind(id, userId).run();
+    },
+
+    /** cron: พ้น 1 วันแล้วลบถาวร */
+    async cleanTrash(now: number) {
+      await d1.prepare("DELETE FROM trash WHERE created_at < ?").bind(new Date(now - 86_400_000).toISOString()).run();
     },
 
     async deleteTransaction(userId: string, id: string): Promise<boolean> {
@@ -142,10 +188,8 @@ export function createRepo(d1: D1Database) {
         .limit(1);
       if (!latest) return null;
       // batch เป็น transaction เดียว: ถ้า event ซ้ำเข้ามาพร้อมกัน insert จะชน PK และไม่มีอะไรถูกลบ
-      await db.batch([
-        db.insert(processedEvents).values({ id: eventId, createdAt: now }),
-        reopenOccurrence(db, userId, latest.id),
-        db.delete(transactions).where(and(eq(transactions.id, latest.id), eq(transactions.userId, userId))),
+      await removeToTrash(userId, "id = ?", [latest.id], eventId, now, [
+        d1.prepare("INSERT INTO processed_events (id, created_at) VALUES (?, ?)").bind(eventId, now),
       ]);
       return latest;
     },
