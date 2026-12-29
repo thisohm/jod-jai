@@ -14,6 +14,8 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:dev": "wrangler d1 migrations apply DB --remote",
     "db:migrate:production": "wrangler d1 migrations apply DB --remote --env production",
+    "richmenu:dev": "node --env-file=.dev.vars scripts/richmenu.mjs",
+    "richmenu:production": "node --env-file=.dev.vars.production scripts/richmenu.mjs",
     "deploy:dev": "wrangler deploy --env=\"\"",
     "deploy:production": "wrangler deploy --env production"
   },
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.2",
+    "@line/bot-sdk": "^11.5.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"

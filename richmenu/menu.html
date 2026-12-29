@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- ต้นฉบับภาพ Rich Menu 2500x1240 ถ้าแก้ตำแหน่งช่อง ต้องแก้ areas ใน scripts/richmenu.mjs ด้วย -->
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<style>
+/*FONTS*/
+@import url("https://cdn.jsdelivr.net/npm/@fontsource/anuphan@6/600.css");
+@import url("https://cdn.jsdelivr.net/npm/@fontsource/anuphan@6/700.css");
+/*END*/
+* { box-sizing: border-box; margin: 0 }
+body { width: 2500px; height: 1240px; position: relative; overflow: hidden; background: #16224A; font-family: Anuphan, sans-serif; color: #fff }
+.tile { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center }
+.write { left: 0; top: 0; width: 1000px; height: 1240px; background: #FFC53D; color: #16224A }
+.write svg { width: 640px; height: 620px; margin-bottom: 26px }
+.write b { font-size: 168px; font-weight: 700; line-height: 1.3 }
+.write span { font-size: 80px; font-weight: 600; color: #6A4B00 }
+.small { width: 750px; height: 620px }
+.small svg { width: 220px; height: 220px; margin-bottom: 14px }
+.small b { font-size: 112px; font-weight: 700; line-height: 1.3 }
+.small span { font-size: 66px; font-weight: 600; color: #A9B4D6; margin-top: 14px }
+.rule { position: absolute; background: #34426F }
+</style>
+</head>
+<body>
+<div class="tile write">
+  <svg viewBox="0 0 640 620" fill="none">
+    <g transform="rotate(-5 300 320)">
+      <rect x="82" y="62" width="430" height="500" rx="34" fill="#16224A"/>
+      <rect x="112" y="46" width="430" height="500" rx="30" fill="#fff"/>
+      <path d="M196 46V546" stroke="#E9857E" stroke-width="7"/>
+      <g stroke="#D5DBEA" stroke-width="7"><path d="M112 156H542M112 246H542M112 336H542M112 426H542"/></g>
+      <g stroke-linecap="round" stroke-width="22">
+        <path d="M232 112H344" stroke="#16224A"/><path d="M438 112H500" stroke="#C93A32"/>
+        <path d="M232 202H310" stroke="#16224A"/><path d="M452 202H500" stroke="#C93A32"/>
+        <path d="M232 292H370" stroke="#16224A"/><path d="M412 292H500" stroke="#0E7A56"/>
+        <path d="M232 382H296" stroke="#16224A"/>
+      </g>
+    </g>
+    <g transform="translate(312 366) rotate(-42)">
+      <path d="M0 0L64 -36V36Z" fill="#F7D9B0"/><path d="M0 0L25 -14V14Z" fill="#16224A"/>
+      <rect x="64" y="-36" width="228" height="72" fill="#2F6BFF"/><rect x="64" y="-12" width="228" height="24" fill="#5C8BFF"/>
+      <rect x="292" y="-36" width="26" height="72" fill="#C9D1E4"/><path d="M318 -36H346a24 24 0 0 1 24 24V12a24 24 0 0 1 -24 24H318Z" fill="#E9857E"/>
+    </g>
+  </svg>
+  <b>จดรายการ</b><span>เช่น กาแฟ 65</span>
+</div>
+
+<div class="tile small" style="left:1000px;top:0">
+  <svg viewBox="0 0 120 120"><rect x="10" y="62" width="24" height="46" rx="6" fill="#5FD3A6"/><rect x="48" y="36" width="24" height="72" rx="6" fill="#FFC53D"/><rect x="86" y="12" width="24" height="96" rx="6" fill="#FF8A80"/></svg>
+  <b>สรุป</b><span>ยอดเดือนนี้</span>
+</div>
+<div class="tile small" style="left:1750px;top:0">
+  <svg viewBox="0 0 120 120"><path d="M22 8H98V112L85.300 102L72.700 112L60 102L47.300 112L34.700 102L22 112Z" fill="#fff"/><g stroke-linecap="round" stroke-width="8"><path d="M40 34H64" stroke="#16224A"/><path d="M40 54H80" stroke="#A9B4D6"/></g><path d="M42 77L53 87L78 66" stroke="#0E7A56" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <b>บิล</b><span>ที่ยังไม่จ่าย</span>
+</div>
+<div class="tile small" style="left:1000px;top:620px">
+  <svg viewBox="0 0 120 120" fill="none"><circle cx="60" cy="60" r="44" stroke="#34426F" stroke-width="20"/><circle cx="60" cy="60" r="44" stroke="#FFC53D" stroke-width="20" stroke-linecap="round" stroke-dasharray="180 277" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="13" fill="#fff"/></svg>
+  <b>งบ</b><span>เหลือเท่าไร</span>
+</div>
+<div class="tile small" style="left:1750px;top:620px">
+  <svg viewBox="0 0 120 120"><path d="M60 10C38 10 27 27 27 46V70L16 88H104L93 70V46C93 27 82 10 60 10Z" fill="#fff"/><path d="M46 96a14 14 0 0 0 28 0Z" fill="#A9B4D6"/><circle cx="90" cy="26" r="19" fill="#FF8A80" stroke="#16224A" stroke-width="7"/></svg>
+  <b>ตั้งเตือน</b><span>ตั้งเวลาได้</span>
+</div>
+<div class="rule" style="left:1748px;top:70px;width:4px;height:1100px"></div>
+<div class="rule" style="left:1070px;top:618px;width:1360px;height:4px"></div>
+</body>
+</html>

@@ -1,5 +1,22 @@
 import type { BudgetView, DueBill } from "./bill-repo";
 import { daysBetween, formatDate, formatMonth } from "./date";
+import {
+  bar,
+  type Bubble,
+  box,
+  type Component,
+  categoryColor,
+  chip,
+  color,
+  flex,
+  footer,
+  header,
+  pill,
+  sayAction,
+  separator,
+  text as t,
+  typeAction,
+} from "./flex";
 import type { LineMessage } from "./line";
 import type { Summary, TxView } from "./repo";
 
@@ -10,187 +27,411 @@ export function formatBaht(satang: number): string {
 
 export const text = (value: string): LineMessage => ({ type: "text", text: value });
 
+const BODY = { paddingAll: "18px" } as const;
 const typeLabel = (tx: TxView) => (tx.type === "income" ? "รายรับ" : "รายจ่าย");
 
-export const HELP = text(
-  [
-    "พิมพ์ชื่อรายการตามด้วยยอดเงินได้เลย",
-    "",
-    "กาแฟ 65 → รายจ่าย",
-    "+30000 เงินเดือน → รายรับ",
-    "ค่าไฟ 1,200.50 เมื่อวาน → ลงย้อนหลัง",
-    "",
-    "บิล",
-    "เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5",
-    "เพิ่มบิล ประกันรถ 8000 15/3",
-    "จ่าย ค่าเน็ต",
-    "",
-    "งบต่อเดือน",
-    "งบ อาหาร 5000",
-    "",
-    "คำสั่ง: สรุป, สรุปวันนี้, ลบล่าสุด, บิล, งบ, เตือน, วิธีใช้",
-  ].join("\n"),
-);
+// ---- วิธีใช้ ----
 
-export function savedMessage(tx: TxView, hints: string[] = []): LineMessage {
-  const amount = `${tx.type === "income" ? "+" : "-"}${formatBaht(tx.amountSatang)} บาท`;
+const example = (typed: string, result: string): Component =>
+  box(
+    "vertical",
+    [
+      box("vertical", [t(typed, { size: "sm", weight: "bold", wrap: true })], {
+        backgroundColor: color.surface,
+        cornerRadius: "8px",
+        paddingAll: "10px",
+      }),
+      t(result, { size: "xs", color: color.muted, wrap: true }),
+    ],
+    { spacing: "xs" },
+  );
+
+const helpBubble = (eyebrow: string, title: string, examples: [string, string][], chips: Component[]): Bubble => ({
+  type: "bubble",
+  size: "kilo",
+  header: header(eyebrow, title),
+  body: box("vertical", examples.map(([typed, result]) => example(typed, result)), { ...BODY, spacing: "lg" }),
+  footer: footer(...chips),
+});
+
+export const HELP: LineMessage = flex("วิธีใช้จดจ่าย: พิมพ์ชื่อรายการตามด้วยยอดเงิน เช่น กาแฟ 65", {
+  type: "carousel",
+  contents: [
+    helpBubble(
+      "1 จาก 3",
+      "จดรายการ",
+      [
+        ["กาแฟ 65", "รายจ่าย ระบบเลือกหมวดให้"],
+        ["+30000 เงินเดือน", "ใส่ + นำหน้าเป็นรายรับ"],
+        ["ค่าไฟ 1,200.50 เมื่อวาน", "ลงวันที่ย้อนหลัง"],
+      ],
+      [chip("จดเลย", typeAction("จดเลย"), true), chip("ดูสรุป", sayAction("ดูสรุป", "สรุป"))],
+    ),
+    helpBubble(
+      "2 จาก 3",
+      "บิลที่ต้องจ่าย",
+      [
+        ["เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5", "บิลรายเดือน"],
+        ["เพิ่มบิล ประกันรถ 8000 15/3", "บิลครั้งเดียว"],
+        ["เพิ่มบิล ค่าไฟ ทุกวันที่ 20", "ยอดไม่คงที่ ใส่ตอนจ่าย"],
+      ],
+      [chip("เพิ่มบิล", typeAction("เพิ่มบิล", "เพิ่มบิล "), true), chip("ดูบิล", sayAction("ดูบิล", "บิล"))],
+    ),
+    helpBubble(
+      "3 จาก 3",
+      "งบและการเตือน",
+      [
+        ["งบ อาหาร 5000", "ตั้งงบต่อเดือน"],
+        ["เวลาเตือน 20:00", "เปลี่ยนเวลาเตือนบิล"],
+        ["ลบล่าสุด", "จดผิด ลบรายการล่าสุดได้"],
+      ],
+      [chip("ตั้งงบ", typeAction("ตั้งงบ", "งบ "), true), chip("ตั้งเตือน", sayAction("ตั้งเตือน", "เตือน"))],
+    ),
+  ],
+});
+
+// ---- งบ ----
+
+const usedPercent = (b: BudgetView) => Math.floor((b.spent * 100) / b.limit);
+
+function budgetTone(b: BudgetView): { bar: string; text: string } {
+  if (b.spent > b.limit) return { bar: color.expense, text: color.expense };
+  if (b.spent * 100 >= b.limit * 80) return { bar: color.marigold, text: color.warn };
+  return { bar: color.income, text: color.muted };
+}
+
+const budgetLeft = (b: BudgetView) =>
+  b.spent > b.limit ? `เกิน ${formatBaht(b.spent - b.limit)}` : `เหลือ ${formatBaht(b.limit - b.spent)}`;
+
+const budgetMeter = (b: BudgetView, title: string): Component => {
+  const tone = budgetTone(b);
+  return box("vertical", [
+    box("horizontal", [
+      t(title, { size: "sm", weight: "bold", flex: 3, wrap: true }),
+      t(budgetLeft(b), { size: "sm", weight: "bold", color: tone.text, align: "end", flex: 2, adjustMode: "shrink-to-fit" }),
+    ]),
+    bar(usedPercent(b), tone.bar),
+    t(`ใช้ ${formatBaht(b.spent)} จาก ${formatBaht(b.limit)} บาท (${usedPercent(b)}%)`, {
+      size: "xs",
+      color: color.muted,
+      margin: "sm",
+      wrap: true,
+    }),
+  ]);
+};
+
+export function budgetListMessage(budgets: BudgetView[], date: string): LineMessage {
+  const setBudget = chip("ตั้งงบ", typeAction("ตั้งงบ", "งบ "), true);
+  if (budgets.length === 0) {
+    return emptyMessage("งบต่อเดือน", "ยังไม่ได้ตั้งงบ", "ตั้งแล้วจะเห็นยอดคงเหลือทุกครั้งที่จด เช่น งบ อาหาร 5000", [setBudget]);
+  }
+  return flex(`งบ ${formatMonth(date)}: ${budgets.map((b) => `${b.category} ${budgetLeft(b)}`).join(", ")}`, {
+    type: "bubble",
+    header: header("งบต่อเดือน", formatMonth(date)),
+    body: box("vertical", budgets.map((b) => budgetMeter(b, b.category)), { ...BODY, spacing: "xl" }),
+    footer: footer(setBudget, chip("ดูสรุป", sayAction("ดูสรุป", "สรุป"))),
+  });
+}
+
+export function budgetSetMessage(budget: BudgetView): LineMessage {
+  return flex(`ตั้งงบ${budget.category} ${formatBaht(budget.limit)} บาทต่อเดือนแล้ว`, {
+    type: "bubble",
+    size: "kilo",
+    body: box(
+      "vertical",
+      [t("ตั้งงบแล้ว", { size: "xs", color: color.muted }), budgetMeter(budget, budget.category)],
+      { ...BODY, spacing: "md" },
+    ),
+  });
+}
+
+// ---- รายการ ----
+
+export function savedMessage(tx: TxView, budget?: BudgetView, hints: string[] = []): LineMessage {
+  const income = tx.type === "income";
+  const amount = `${income ? "+" : "-"}${formatBaht(tx.amountSatang)}`;
   const title = tx.note ?? typeLabel(tx);
-  const line = (value: string, extra = {}) => ({ type: "text", text: value, wrap: true, ...extra });
-  return {
-    type: "flex",
-    altText: `จดแล้ว: ${title} ${amount}`,
-    contents: {
-      type: "bubble",
-      size: "kilo",
-      body: {
-        type: "box",
-        layout: "vertical",
-        spacing: "sm",
-        contents: [
-          line(`จด${typeLabel(tx)}แล้ว`, { size: "sm", color: "#6B7280" }),
-          line(title, { weight: "bold" }),
-          line(amount, { size: "xl", weight: "bold", color: tx.type === "income" ? "#15803D" : "#B91C1C" }),
-          line(`${tx.category ?? "ไม่มีหมวด"} · ${formatDate(tx.occurredOn)}`, { size: "sm", color: "#6B7280" }),
-          ...hints.map((hint) => line(hint, { size: "xs", color: "#6B7280" })),
-        ],
-      },
-      footer: {
-        type: "box",
-        layout: "vertical",
-        contents: [
-          {
-            type: "button",
-            height: "sm",
-            action: { type: "postback", label: "ลบ", data: `action=delete&id=${tx.id}`, displayText: "ลบรายการนี้" },
-          },
-        ],
-      },
-    },
-  };
+  const category = tx.category ?? "ไม่มีหมวด";
+  return flex(`จดแล้ว: ${title} ${amount} บาท`, {
+    type: "bubble",
+    size: "kilo",
+    body: box(
+      "vertical",
+      [
+        box(
+          "horizontal",
+          [
+            pill(typeLabel(tx), income ? color.income : color.expense, income ? color.incomeSoft : color.expenseSoft),
+            t(formatDate(tx.occurredOn), { size: "xs", color: color.muted, align: "end", gravity: "center" }),
+          ],
+          { alignItems: "center" },
+        ),
+        t(title, { size: "md", weight: "bold", wrap: true, margin: "lg" }),
+        t(`${amount} บาท`, {
+          size: "xxl",
+          weight: "bold",
+          color: income ? color.income : color.expense,
+          adjustMode: "shrink-to-fit",
+        }),
+        box(
+          "horizontal",
+          [
+            box("vertical", [], {
+              width: "10px",
+              height: "10px",
+              cornerRadius: "5px",
+              backgroundColor: income ? color.income : categoryColor(tx.category),
+            }),
+            t(category, { size: "sm", color: color.muted, flex: 1 }),
+          ],
+          { alignItems: "center", spacing: "md", margin: "sm" },
+        ),
+        ...(budget ? [separator(), box("vertical", [budgetMeter(budget, `งบ${budget.category}`)], { margin: "lg" })] : []),
+        ...hints.map((hint) =>
+          box("vertical", [t(hint, { size: "xs", color: color.warn, wrap: true })], {
+            backgroundColor: color.warnSoft,
+            cornerRadius: "8px",
+            paddingAll: "10px",
+            margin: "lg",
+          }),
+        ),
+      ],
+      BODY,
+    ),
+    footer: footer(
+      chip("ลบ", { type: "postback", label: "ลบ", data: `action=delete&id=${tx.id}`, displayText: "ลบรายการนี้" }),
+      chip("จดต่อ", typeAction("จดต่อ"), true),
+    ),
+  });
 }
 
 export function deletedMessage(tx: TxView): LineMessage {
-  return text(`ลบแล้ว: ${tx.note ?? typeLabel(tx)} ${formatBaht(tx.amountSatang)} บาท (${formatDate(tx.occurredOn)})`);
+  const title = tx.note ?? typeLabel(tx);
+  return flex(`ลบแล้ว: ${title} ${formatBaht(tx.amountSatang)} บาท`, {
+    type: "bubble",
+    size: "kilo",
+    body: box(
+      "vertical",
+      [
+        t("ลบแล้ว", { size: "xs", color: color.muted }),
+        box("horizontal", [
+          t(title, { weight: "bold", color: color.muted, decoration: "line-through", wrap: true, flex: 3 }),
+          t(formatBaht(tx.amountSatang), {
+            weight: "bold",
+            color: color.muted,
+            decoration: "line-through",
+            align: "end",
+            flex: 2,
+            adjustMode: "shrink-to-fit",
+          }),
+        ]),
+        t(formatDate(tx.occurredOn), { size: "xs", color: color.muted }),
+      ],
+      { ...BODY, spacing: "sm" },
+    ),
+  });
 }
+
+// ---- สรุป ----
+
+const MAX_CATEGORY_ROWS = 8;
 
 export function summaryMessage(summary: Summary, period: "day" | "month", today: string): LineMessage {
-  const title = period === "day" ? formatDate(today) : formatMonth(today);
-  if (summary.income === 0 && summary.expense === 0) return text(`สรุป ${title}\nยังไม่มีรายการ`);
-  const lines = [
-    `สรุป ${title}`,
-    `รายรับ ${formatBaht(summary.income)} บาท`,
-    `รายจ่าย ${formatBaht(summary.expense)} บาท`,
-    `คงเหลือ ${formatBaht(summary.income - summary.expense)} บาท`,
-  ];
-  if (summary.expenseByCategory.length > 0) {
-    lines.push("", "รายจ่ายตามหมวด");
-    for (const c of summary.expenseByCategory) lines.push(`${c.name} ${formatBaht(c.total)}`);
+  const isDay = period === "day";
+  const title = isDay ? formatDate(today) : formatMonth(today);
+  const other = isDay ? sayAction("ดูทั้งเดือน", "สรุป") : sayAction("ดูวันนี้", "สรุปวันนี้");
+  const chips = [chip(other.label!, other), chip("จดเพิ่ม", typeAction("จดเพิ่ม"), true)];
+  if (summary.income === 0 && summary.expense === 0) {
+    return emptyMessage(isDay ? "สรุปวันนี้" : "สรุปเดือนนี้", title, "ยังไม่มีรายการ พิมพ์ เช่น กาแฟ 65", chips);
   }
-  return text(lines.join("\n"));
+
+  const balance = summary.income - summary.expense;
+  const total = (label: string, amount: number, foreground: string, background: string): Component =>
+    box(
+      "vertical",
+      [
+        t(label, { size: "xs", color: foreground }),
+        t(formatBaht(amount), { size: "lg", weight: "bold", color: foreground, adjustMode: "shrink-to-fit" }),
+      ],
+      { backgroundColor: background, cornerRadius: "10px", paddingAll: "12px", flex: 1 },
+    );
+
+  const shown = summary.expenseByCategory.slice(0, MAX_CATEGORY_ROWS);
+  const rows = shown.map((c) => {
+    const share = (c.total * 100) / summary.expense;
+    return box("vertical", [
+      box("horizontal", [
+        t(c.name, { size: "sm", flex: 4, wrap: true }),
+        t(`${Math.round(share)}%`, { size: "xs", color: color.muted, align: "end", gravity: "center", flex: 2 }),
+        t(formatBaht(c.total), { size: "sm", weight: "bold", align: "end", flex: 4, adjustMode: "shrink-to-fit" }),
+      ]),
+      bar(share, categoryColor(c.name)),
+    ]);
+  });
+
+  return flex(
+    `สรุป ${title}: รับ ${formatBaht(summary.income)} จ่าย ${formatBaht(summary.expense)} คงเหลือ ${formatBaht(balance)} บาท`,
+    {
+      type: "bubble",
+      header: header(`สรุป ${title}`, `${formatBaht(balance)} บาท`, [
+        t(balance >= 0 ? "คงเหลือจากรายรับ" : "จ่ายมากกว่ารับ", { size: "sm", color: balance >= 0 ? color.inkSoft : color.marigold }),
+      ]),
+      body: box(
+        "vertical",
+        [
+          box(
+            "horizontal",
+            [
+              total("รายรับ", summary.income, color.income, color.incomeSoft),
+              total("รายจ่าย", summary.expense, color.expense, color.expenseSoft),
+            ],
+            { spacing: "md" },
+          ),
+          ...(rows.length > 0 ? [t("จ่ายไปกับอะไร", { size: "sm", weight: "bold", margin: "xl" })] : []),
+          ...rows,
+          ...(summary.expenseByCategory.length > shown.length
+            ? [t(`และอีก ${summary.expenseByCategory.length - shown.length} หมวด`, { size: "xs", color: color.muted })]
+            : []),
+        ],
+        { ...BODY, spacing: "lg" },
+      ),
+      footer: footer(...chips),
+    },
+  );
 }
 
-function dueLabel(dueDate: string, today: string): string {
+// ---- บิล ----
+
+function dueState(dueDate: string, today: string): { label: string; foreground: string; background: string } {
   const days = daysBetween(today, dueDate);
-  if (days === 0) return "ครบกำหนดวันนี้";
-  return days > 0 ? `อีก ${days} วัน (${formatDate(dueDate)})` : `เลยกำหนด ${-days} วัน (${formatDate(dueDate)})`;
+  if (days < 0) return { label: `เลย ${-days} วัน`, foreground: color.expense, background: color.expenseSoft };
+  if (days === 0) return { label: "ครบวันนี้", foreground: color.expense, background: color.expenseSoft };
+  if (days <= 3) return { label: `อีก ${days} วัน`, foreground: color.warn, background: color.warnSoft };
+  return { label: `อีก ${days} วัน`, foreground: color.muted, background: color.surface };
 }
 
 const billAmount = (bill: DueBill) => (bill.amountSatang === null ? "ยอดไม่คงที่" : `${formatBaht(bill.amountSatang)} บาท`);
 
 const MAX_BILL_ROWS = 10;
 
-/** รายการบิลพร้อมปุ่ม จ่ายแล้ว ใช้ทั้งคำสั่ง บิล และข้อความเตือน */
-export function billListMessage(title: string, bills: DueBill[], today: string, footer?: string): LineMessage {
-  const shown = bills.slice(0, MAX_BILL_ROWS);
-  const rows = shown.map((bill) => ({
-    type: "box",
-    layout: "horizontal",
-    alignItems: "center",
-    contents: [
-      {
-        type: "box",
-        layout: "vertical",
-        flex: 3,
-        contents: [
-          { type: "text", text: bill.name, weight: "bold", wrap: true },
-          { type: "text", text: billAmount(bill), size: "sm" },
+function billRow(bill: DueBill, today: string): Component {
+  const state = dueState(bill.dueDate, today);
+  return box("vertical", [
+    box("horizontal", [
+      t(bill.name, { weight: "bold", wrap: true, flex: 3 }),
+      t(billAmount(bill), { weight: "bold", align: "end", flex: 3, adjustMode: "shrink-to-fit" }),
+    ]),
+    box(
+      "horizontal",
+      [
+        pill(state.label, state.foreground, state.background),
+        t(formatDate(bill.dueDate), { size: "xs", color: color.muted, gravity: "center", flex: 1 }),
+        chip(
+          "จ่ายแล้ว",
           {
-            type: "text",
-            text: dueLabel(bill.dueDate, today),
-            size: "xs",
-            wrap: true,
-            color: bill.dueDate <= today ? "#B91C1C" : "#6B7280",
+            type: "postback",
+            label: "จ่ายแล้ว",
+            data: `action=pay&id=${bill.occurrenceId}`,
+            displayText: `จ่าย ${bill.name} แล้ว`,
           },
-        ],
-      },
-      {
-        type: "button",
-        flex: 2,
-        height: "sm",
-        style: "secondary",
-        action: {
-          type: "postback",
-          label: "จ่ายแล้ว",
-          data: `action=pay&id=${bill.occurrenceId}`,
-          displayText: `จ่าย ${bill.name} แล้ว`,
-        },
-      },
-    ],
-  }));
-  const notes = [
-    ...(bills.length > shown.length ? [`และอีก ${bills.length - shown.length} บิล`] : []),
-    ...(footer ? [footer] : []),
-  ];
-  return {
-    type: "flex",
-    altText: `${title}: ${shown.map((b) => `${b.name} ${billAmount(b)}`).join(", ")}`.slice(0, 300),
-    contents: {
-      type: "bubble",
-      body: {
-        type: "box",
-        layout: "vertical",
-        spacing: "lg",
-        contents: [
-          { type: "text", text: title, weight: "bold", size: "lg" },
-          ...rows,
-          ...notes.map((note) => ({ type: "text", text: note, size: "xs", wrap: true, color: "#6B7280" })),
-        ],
-      },
-    },
-  };
+          true,
+          { flex: 0, paddingAll: "8px", paddingStart: "14px", paddingEnd: "14px" },
+        ),
+      ],
+      { alignItems: "center", spacing: "md", margin: "md" },
+    ),
+  ]);
 }
 
-const LOG_NUDGE = "24 ชั่วโมงที่ผ่านมายังไม่มีรายการ ใช้อะไรไปบ้าง พิมพ์ เช่น กาแฟ 65";
+/** รายการบิลพร้อมปุ่ม จ่ายแล้ว ใช้ทั้งคำสั่ง บิล และข้อความเตือน */
+export function billListMessage(eyebrow: string, bills: DueBill[], today: string, note?: string): LineMessage {
+  const shown = bills.slice(0, MAX_BILL_ROWS);
+  const fixed = bills.reduce((sum, b) => sum + (b.amountSatang ?? 0), 0);
+  const variable = bills.filter((b) => b.amountSatang === null).length;
+  const title = fixed > 0 ? `${formatBaht(fixed)} บาท` : `${bills.length} บิล`;
+  const count = [
+    ...(fixed > 0 ? [`รวม ${bills.length} บิล`] : []),
+    ...(variable > 0 ? [`ยอดไม่คงที่ ${variable} บิล`] : []),
+  ].join(" · ");
+  const notes = [...(bills.length > shown.length ? [`และอีก ${bills.length - shown.length} บิล`] : []), ...(note ? [note] : [])];
+  return flex(`${eyebrow}: ${shown.map((b) => `${b.name} ${billAmount(b)}`).join(", ")}`, {
+    type: "bubble",
+    header: header(eyebrow, title, count ? [t(count, { size: "sm", color: color.inkSoft })] : []),
+    body: box(
+      "vertical",
+      [
+        ...shown.flatMap((bill, i) => (i === 0 ? [billRow(bill, today)] : [separator(), billRow(bill, today)])),
+        ...notes.map((n) => t(n, { size: "xs", color: color.muted, wrap: true })),
+      ],
+      { ...BODY, spacing: "lg" },
+    ),
+  });
+}
+
+export const noBillsMessage = (): LineMessage =>
+  emptyMessage("บิลที่ยังไม่จ่าย", "ไม่มีบิลค้าง", "เพิ่มบิลไว้ แล้วจะเตือนก่อนครบกำหนด เช่น เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5", [
+    chip("เพิ่มบิล", typeAction("เพิ่มบิล", "เพิ่มบิล "), true),
+  ]);
 
 export function reminderMessage(bills: DueBill[], today: string): LineMessage {
-  return bills.length > 0 ? billListMessage("เตือนจ่ายบิล", bills, today) : text(LOG_NUDGE);
+  return bills.length > 0
+    ? billListMessage("เตือนจ่ายบิล", bills, today)
+    : emptyMessage("เตือนให้จด", "วันนี้ใช้อะไรไปบ้าง", "24 ชั่วโมงที่ผ่านมายังไม่มีรายการ พิมพ์ เช่น กาแฟ 65", [
+        chip("จดเลย", typeAction("จดเลย"), true),
+      ]);
 }
 
-export function budgetHint(budget: BudgetView | undefined): string | null {
-  if (!budget || budget.spent * 100 < budget.limit * 80) return null;
-  const usage = `${formatBaht(budget.spent)} / ${formatBaht(budget.limit)} บาท`;
-  return budget.spent > budget.limit
-    ? `⚠️ งบ${budget.category}เกินแล้ว ${formatBaht(budget.spent - budget.limit)} บาท (${usage})`
-    : `งบ${budget.category}ใช้ไป ${Math.floor((budget.spent * 100) / budget.limit)}% (${usage})`;
-}
-
-export function budgetListMessage(budgets: BudgetView[], date: string): LineMessage {
-  if (budgets.length === 0) return text("ยังไม่ได้ตั้งงบ พิมพ์ เช่น งบ อาหาร 5000");
-  const lines = budgets.map((b) => {
-    const left = b.limit - b.spent;
-    const status = left >= 0 ? `เหลือ ${formatBaht(left)}` : `เกิน ${formatBaht(-left)}`;
-    return `${b.category} ${formatBaht(b.spent)} / ${formatBaht(b.limit)} (${status})`;
-  });
-  return text([`งบ ${formatMonth(date)}`, ...lines].join("\n"));
-}
+// ---- ตั้งค่า ----
 
 export function settingsMessage(settings: { remindTime: string; remindDaily: boolean }): LineMessage {
-  return text(
-    [
-      `เวลาเตือน ${settings.remindTime} น.`,
-      `เตือนให้จดเมื่อไม่มีรายการใน 24 ชั่วโมง: ${settings.remindDaily ? "เปิด" : "ปิด"}`,
-      "",
-      "เปลี่ยนได้โดยพิมพ์ เวลาเตือน 20:00 หรือ เตือนจด เปิด / เตือนจด ปิด",
-    ].join("\n"),
-  );
+  const row = (title: string, detail: string, control: Component): Component =>
+    box(
+      "horizontal",
+      [
+        box("vertical", [t(title, { weight: "bold", size: "sm" }), t(detail, { size: "xs", color: color.muted, wrap: true })], {
+          flex: 1,
+          spacing: "xs",
+        }),
+        control,
+      ],
+      { alignItems: "center", spacing: "md" },
+    );
+  const small = { flex: 0, paddingAll: "8px", paddingStart: "14px", paddingEnd: "14px" };
+  const next = settings.remindDaily ? "ปิด" : "เปิด";
+  return flex(`เวลาเตือน ${settings.remindTime} น. เตือนให้จด: ${settings.remindDaily ? "เปิด" : "ปิด"}`, {
+    type: "bubble",
+    header: header("ตั้งเตือน", `${settings.remindTime} น.`),
+    body: box(
+      "vertical",
+      [
+        row(
+          "เวลาเตือนบิล",
+          "ล่วงหน้า 3 วัน, วันครบกำหนด และเลย 1 วัน",
+          chip(
+            "เปลี่ยน",
+            { type: "datetimepicker", label: "เปลี่ยน", data: "action=remind-time", mode: "time", initial: settings.remindTime },
+            true,
+            small,
+          ),
+        ),
+        separator(),
+        row(
+          `เตือนให้จด: ${settings.remindDaily ? "เปิด" : "ปิด"}`,
+          "เมื่อไม่มีรายการใน 24 ชั่วโมง",
+          chip(next, sayAction(next, `เตือนจด ${next}`), !settings.remindDaily, small),
+        ),
+      ],
+      { ...BODY, spacing: "lg" },
+    ),
+  });
+}
+
+function emptyMessage(eyebrow: string, title: string, detail: string, chips: Component[]): LineMessage {
+  return flex(`${eyebrow}: ${title}`, {
+    type: "bubble",
+    size: "kilo",
+    header: header(eyebrow, title),
+    body: box("vertical", [t(detail, { size: "sm", color: color.muted, wrap: true })], BODY),
+    footer: footer(...chips),
+  });
 }

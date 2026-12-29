@@ -72,10 +72,19 @@ npm run db:migrate:dev
 npm run deploy:dev
 ```
 
+## Rich Menu
+
+```sh
+npm run richmenu:dev
+```
+
+สคริปต์อัปโหลด `richmenu/menu.png` ตั้งเป็นเมนูของทุกคน และลบเมนูเก่าที่สคริปต์เคยสร้าง ถ้าจะแก้ภาพ ให้แก้ `richmenu/menu.html` เปิดในเบราว์เซอร์ที่ขนาด 2500x1240 แล้วบันทึกเป็น PNG ไม่เกิน 1 MB
+
 ## โครงสร้าง
 
 - `src/worker/parser.ts` แยกข้อความเป็นคำสั่งหรือรายการ
 - `src/worker/handler.ts` ตัดสินใจว่าแต่ละ event ทำอะไร
 - `src/worker/repo.ts`, `bill-repo.ts` query ทั้งหมด ทุกตัวที่ตอบผู้ใช้กรองด้วย `user_id`
 - `src/worker/reminders.ts` งานของ cron
+- `src/worker/messages.ts`, `flex.ts` หน้าตาข้อความตอบกลับ
 - `migrations/` โครงสร้าง D1 และหมวดเริ่มต้น

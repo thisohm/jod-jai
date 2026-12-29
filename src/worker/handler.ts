@@ -4,11 +4,12 @@ import { bangkokDate, monthlyDueDates, resolveDate } from "./date";
 import type { LineEvent, LineMessage } from "./line";
 import {
   billListMessage,
-  budgetHint,
   budgetListMessage,
+  budgetSetMessage,
   deletedMessage,
   formatBaht,
   HELP,
+  noBillsMessage,
   savedMessage,
   settingsMessage,
   summaryMessage,
@@ -57,6 +58,8 @@ export async function handleEvent(event: LineEvent, repo: Repo, bills: BillRepo)
 async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | null> {
   if (event.type === "postback") {
     const data = new URLSearchParams(event.postback?.data);
+    const time = event.postback?.params?.time;
+    if (data.get("action") === "remind-time" && time) return run({ kind: "set-remind-time", time }, ctx);
     const id = data.get("id");
     if (!id) return null;
     if (data.get("action") === "delete") {
@@ -109,7 +112,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
       const list = await bills.listBills(userId, today);
       return list.length > 0
         ? billListMessage("บิลที่ยังไม่จ่าย", list, today, "ลบบิลได้โดยพิมพ์ ลบบิล ตามด้วยชื่อ")
-        : text("ไม่มีบิลค้างจ่าย เพิ่มได้โดยพิมพ์ เช่น เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5");
+        : noBillsMessage();
     }
     case "pay": {
       // ข้อความเดิมส่งซ้ำต้องไม่ไปปิดงวดถัดไป
@@ -149,9 +152,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
       }
       await bills.setBudget(userId, category.id, parsed.amountSatang);
       const budget = (await bills.listBudgets(userId, today)).find((b) => b.categoryId === category.id);
-      return text(
-        `ตั้งงบ${category.name} ${formatBaht(parsed.amountSatang)} บาทต่อเดือนแล้ว\nเดือนนี้ใช้ไป ${formatBaht(budget?.spent ?? 0)} บาท`,
-      );
+      return budgetSetMessage(budget!);
     }
 
     case "remind-time-help":
@@ -169,12 +170,8 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
 
 /** ข้อความยืนยันพร้อมสถานะงบของเดือนที่รายการนั้นอยู่ */
 async function saved(ctx: Context, tx: TxView, hints: string[] = []): Promise<LineMessage> {
-  if (tx.type === "expense" && tx.category) {
-    const budgets = await ctx.bills.listBudgets(ctx.userId, tx.occurredOn);
-    const hint = budgetHint(budgets.find((b) => b.category === tx.category));
-    if (hint) hints = [hint, ...hints];
-  }
-  return savedMessage(tx, hints);
+  const budgets = tx.type === "expense" ? await ctx.bills.listBudgets(ctx.userId, tx.occurredOn) : [];
+  return savedMessage(tx, budgets.find((b) => b.category === tx.category), hints);
 }
 
 async function addEntry(ctx: Context, entry: Extract<ParsedMessage, { kind: "entry" }>): Promise<LineMessage> {

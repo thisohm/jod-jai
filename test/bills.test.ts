@@ -60,7 +60,7 @@ describe("บิล", () => {
     ]);
     expect(lastReply()).toContain("อยู่แล้ว");
     await post([other.say("บิล", at("2027-01-10T12:02"))]);
-    expect(lastReply()).toContain("ไม่มีบิลค้างจ่าย");
+    expect(lastReply()).toContain("ไม่มีบิลค้าง");
     const [bill] = await occurrences();
     await post([
       other.press(`action=pay&id=${bill.id}`, at("2027-01-10T12:03")),
@@ -124,17 +124,18 @@ describe("บิล", () => {
 });
 
 describe("งบ", () => {
-  it("เตือนเมื่อใช้ถึง 80% และเมื่อเกิน", async () => {
+  it("แสดงยอดงบทุกครั้งที่จด และเตือนเมื่อเกิน", async () => {
     await post([me.say("งบ อาหาร 1000", at("2027-01-10T12:00")), me.say("ข้าว 700", at("2027-01-10T12:01"))]);
-    expect(lastReply()).not.toContain("งบอาหาร");
+    expect(lastReply()).toContain("เหลือ 300");
+    expect(lastReply()).toContain("(70%)");
     await post([me.say("กาแฟ 100", at("2027-01-10T12:02"))]);
-    expect(lastReply()).toContain("ใช้ไป 80%");
+    expect(lastReply()).toContain("(80%)");
     await post([me.say("ชาบู 499", at("2027-01-10T12:03"))]);
-    expect(lastReply()).toContain("งบอาหารเกินแล้ว 299 บาท");
+    expect(lastReply()).toContain("เกิน 299");
     await post([me.say("งบ", at("2027-01-10T12:04"))]);
-    expect(lastReply()).toContain("อาหาร 1,299 / 1,000 (เกิน 299)");
+    expect(lastReply()).toContain("อาหาร เกิน 299");
     await post([me.say("งบ", at("2027-02-01T12:00"))]);
-    expect(lastReply()).toContain("อาหาร 0 / 1,000 (เหลือ 1,000)");
+    expect(lastReply()).toContain("อาหาร เหลือ 1,000");
   });
 
   it("แก้ ลบ และหมวดที่ไม่มี", async () => {
@@ -191,6 +192,14 @@ describe("การเตือน", () => {
     expect(line.pushes).toHaveLength(1);
   });
 
+  it("เลือกเวลาเตือนจากปุ่ม", async () => {
+    const press = me.press("action=remind-time", at("2027-01-10T12:00"));
+    await post([{ ...press, postback: { data: "action=remind-time", params: { time: "21:15" } } }]);
+    expect(lastReply()).toContain("21:15 น.");
+    await post([me.press("action=type", at("2027-01-10T12:01"))]);
+    expect(line.replies).toHaveLength(1);
+  });
+
   it("LINE ล่มแล้วส่งใหม่ด้วย retry key เดิม และ 409 ถือว่าส่งแล้ว", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await post([me.say("เพิ่มบิล ค่าเน็ต 599 15/1", at("2027-01-10T12:00"))]);
@@ -242,7 +251,7 @@ describe("การเตือน", () => {
     for (const time of ["08:00", "14:00", "23:45"]) await cron(at(`2027-01-11T${time}`));
     expect(line.pushes).toHaveLength(0);
     for (const time of ["08:00", "14:00"]) await cron(at(`2027-01-12T${time}`));
-    expect(line.pushes.map((p) => p.message.text)).toEqual([expect.stringContaining("ยังไม่มีรายการ")]);
+    expect(line.pushes.map((p) => JSON.stringify(p.message))).toEqual([expect.stringContaining("ยังไม่มีรายการ")]);
     await post([me.say("เตือนจด ปิด", at("2027-01-12T15:00"))]);
     await cron(at("2027-01-13T08:00"));
     expect(line.pushes).toHaveLength(1);

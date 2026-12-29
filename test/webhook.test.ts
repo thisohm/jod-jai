@@ -99,9 +99,9 @@ describe("webhook", () => {
 
   it("สรุปเดือนและวัน", async () => {
     await post([say("+1000 ขายของ"), say("กาแฟ 65"), say("ข้าว 50.25 เมื่อวาน"), say("สรุป"), say("สรุปวันนี้")]);
-    expect(replies[3].text).toContain("รายรับ 1,000 บาท\nรายจ่าย 115.25 บาท\nคงเหลือ 884.75 บาท");
-    expect(replies[3].text).toContain("อาหาร 115.25");
-    expect(replies[4].text).toContain("รายจ่าย 65 บาท");
+    expect(replies[3].altText).toBe("สรุป ม.ค. 2570: รับ 1,000 จ่าย 115.25 คงเหลือ 884.75 บาท");
+    expect(JSON.stringify(replies[3])).toContain("อาหาร");
+    expect(replies[4].altText).toContain("จ่าย 65 คงเหลือ 935 บาท");
   });
 
   it("ลบล่าสุดส่งซ้ำแล้วลบแค่รายการเดียว", async () => {

@@ -1,3 +1,5 @@
+import type { messagingApi } from "@line/bot-sdk";
+
 export interface LineEvent {
   type: string;
   mode?: "active" | "standby";
@@ -6,10 +8,10 @@ export interface LineEvent {
   replyToken?: string;
   source?: { type: string; userId?: string };
   message?: { type: string; text?: string };
-  postback?: { data: string };
+  postback?: { data: string; params?: { time?: string } };
 }
 
-export type LineMessage = Record<string, unknown> & { type: string };
+export type LineMessage = messagingApi.TextMessage | messagingApi.FlexMessage;
 
 export async function verifySignature(body: ArrayBuffer, signature: string | undefined, secret: string) {
   if (!signature || !secret) return false;
