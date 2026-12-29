@@ -21,8 +21,7 @@ const confirming = ref(false);
 const options = computed(() => store.categories.filter((c) => c.type === type.value));
 // ยังไม่ได้เลือกหมวดเอง ให้เดาจากชื่อด้วยกติกาเดียวกับในแชต
 const guessed = computed(() => {
-  const all = store.categories.map((c) => ({ ...c, userId: c.mine ? "me" : null }));
-  return guessCategory(note.value.trim() || null, type.value, all)?.id ?? null;
+  return guessCategory(note.value.trim() || null, type.value, store.categories)?.id ?? null;
 });
 const categoryId = computed(() => picked.value ?? guessed.value);
 watch(type, () => (picked.value = null));

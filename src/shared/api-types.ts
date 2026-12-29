@@ -5,8 +5,8 @@ export interface CategoryDto {
   name: string;
   type: TxType;
   keywords: string[];
-  /** หมวดกลางแก้ไม่ได้ */
-  mine: boolean;
+  /** หมวดอื่นๆ แก้ชื่อได้แต่ลบไม่ได้ */
+  removable: boolean;
 }
 
 export interface TransactionDto {

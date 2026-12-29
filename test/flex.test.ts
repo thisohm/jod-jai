@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  billListMessage, budgetListMessage, budgetSetMessage, deletedMessage, HELP, logNudgeMessage, noBillsMessage,
+  billListMessage, categoryListMessage, confirmDeleteCategoryMessage, budgetListMessage, budgetSetMessage, deletedMessage, HELP, logNudgeMessage, noBillsMessage,
   savedMessage, settingsMessage, summaryMessage,
 } from "../src/worker/messages";
 import {
@@ -26,6 +26,8 @@ const allowance = { income: amount, expense: 1, saved: 1, lent: -1, bills: 1, va
 const month = (expense: number) => ({ month: "2027-01-01", summary: { income: 1, expense, expenseByCategory: expense ? categories : [] } });
 
 const messages = {
+  categories: categoryListMessage(`เปลี่ยน ${long.slice(0, 30)} เป็น x แล้ว`, Array.from({ length: 50 }, (_, i) => ({ name: long.slice(0, 30), type: i % 2 ? "income" : "expense" })), web),
+  confirmDelete: confirmDeleteCategoryMessage({ id: `${crypto.randomUUID()}:exp-food`, name: long.slice(0, 30) }),
   allowance: allowanceMessage(allowance, "2027-01-15"),
   allowanceShort: allowanceMessage({ ...allowance, remaining: -100, lent: 1 }, "2027-01-15"),
   allowanceEmpty: allowanceMessage(null, "2027-01-15"),

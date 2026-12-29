@@ -106,7 +106,7 @@ describe("บิล", () => {
     ]);
     expect(lastReply()).toContain("จ่ายไปแล้ว");
     expect(await transactions()).toEqual([
-      { note: "ค่าเน็ต", amount_satang: 59900, occurred_on: "2027-01-12", category_id: "exp-home" },
+      { note: "ค่าเน็ต", amount_satang: 59900, occurred_on: "2027-01-12", category_id: expect.stringContaining(":exp-home") },
     ]);
     await post([me.say("ลบล่าสุด", at("2027-01-12T12:02"))]);
     expect((await occurrences())[0].status).toBe("open");

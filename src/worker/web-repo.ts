@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, gte, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { CategoryDto, MonthDto, TransactionDto, TransactionInput, TransactionPage, TxType } from "../shared/api-types";
 import { installmentLabel } from "../shared/installments";
+import { isOther } from "./categories";
 import { dateInMonth } from "./date";
 import { createMoneyRepo } from "./money-repo";
-import { billOccurrences, bills, categories, transactions, users } from "./schema";
+import { billOccurrences, bills, categories, recurringIncomes, transactions, users } from "./schema";
 
 const PAGE_SIZE = 100;
 
@@ -29,7 +30,7 @@ const shiftMonth = (month: string, by: number) =>
 export function createWebRepo(d1: D1Database, userId: string) {
   const db = drizzle(d1);
   const mine = eq(transactions.userId, userId);
-  const visible = or(isNull(categories.userId), eq(categories.userId, userId));
+  const visible = eq(categories.userId, userId);
 
   const get = async (id: string): Promise<TransactionDto | null> => {
     const [row] = await db
@@ -40,7 +41,7 @@ export function createWebRepo(d1: D1Database, userId: string) {
     return row ? toDto(row) : null;
   };
 
-  /** หมวดต้องเป็นของผู้ใช้หรือหมวดกลาง และเป็นประเภทเดียวกับรายการ */
+  /** หมวดต้องเป็นของผู้ใช้ และเป็นประเภทเดียวกับรายการ */
   const categoryFits = async (categoryId: string | null, type: TxType) => {
     if (categoryId === null) return true;
     const [row] = await db
@@ -166,8 +167,8 @@ export function createWebRepo(d1: D1Database, userId: string) {
     },
 
     async categories(): Promise<CategoryDto[]> {
-      const rows = await db.select().from(categories).where(visible);
-      return rows.map((c) => ({ id: c.id, name: c.name, type: c.type, keywords: c.keywords, mine: c.userId !== null }));
+      const rows = await db.select().from(categories).where(visible).orderBy(asc(categories.position), asc(categories.name));
+      return rows.map((c) => ({ id: c.id, name: c.name, type: c.type, keywords: c.keywords, removable: !isOther(c.id) }));
     },
 
     async createCategory(input: { name: string; type: TxType; keywords: string[] }): Promise<CategoryDto | "taken" | "too-many"> {
@@ -176,7 +177,7 @@ export function createWebRepo(d1: D1Database, userId: string) {
       if (count!.n >= 50) return "too-many";
       const id = crypto.randomUUID();
       await db.insert(categories).values({ ...input, id, userId });
-      return { ...input, id, mine: true };
+      return { ...input, id, removable: true };
     },
 
     async updateCategory(id: string, input: { name: string; keywords: string[] }): Promise<CategoryDto | "taken" | "not-found"> {
@@ -185,24 +186,27 @@ export function createWebRepo(d1: D1Database, userId: string) {
       if (!current) return "not-found";
       if (await nameTaken(input.name, current.type, id)) return "taken";
       await db.update(categories).set(input).where(own);
-      return { ...input, id, type: current.type, mine: true };
+      return { ...input, id, type: current.type, removable: !isOther(id) };
     },
 
     /** ย้ายรายการและบิลในหมวดนี้ไป "อื่นๆ" ก่อนลบ ส่วนงบของหมวดถูกลบตาม */
     async deleteCategory(id: string): Promise<boolean> {
       const own = and(eq(categories.id, id), eq(categories.userId, userId));
       const [current] = await db.select().from(categories).where(own);
-      if (!current) return false;
-      const fallback = current.type === "income" ? "inc-other" : "exp-other";
+      if (!current || isOther(id)) return false;
+      const fallback = `${userId}:${current.type === "income" ? "inc-other" : "exp-other"}`;
       await db.batch([
         db.update(transactions).set({ categoryId: fallback }).where(and(mine, eq(transactions.categoryId, id))),
         db.update(bills).set({ categoryId: fallback }).where(and(eq(bills.userId, userId), eq(bills.categoryId, id))),
+        db.update(recurringIncomes).set({ categoryId: fallback }).where(and(eq(recurringIncomes.userId, userId), eq(recurringIncomes.categoryId, id))),
         db.delete(categories).where(own),
       ]);
       return true;
     },
   };
 }
+
+export type WebRepo = ReturnType<typeof createWebRepo>;
 
 export async function findUserByLineId(d1: D1Database, lineUserId: string): Promise<string | null> {
   const [row] = await drizzle(d1).select({ id: users.id }).from(users).where(eq(users.lineUserId, lineUserId));

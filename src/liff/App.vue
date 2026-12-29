@@ -31,7 +31,7 @@ async function start() {
     // อ่านหลัง liff.init เพราะ LIFF เติม query ของลิงก์ให้ตอนนั้น
     const query = new URLSearchParams(location.search);
     const view = query.get("view");
-    if (tabs.some((t) => t.view === view)) store.view = view as View;
+    if (view === "categories" || tabs.some((t) => t.view === view)) store.view = view as View;
     const month = query.get("month");
     if (month && /^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) setMonth(month);
     await Promise.all([loadCategories(), loadMonth(), loadBills()]);

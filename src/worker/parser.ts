@@ -32,6 +32,11 @@ export type ParsedMessage =
   | { kind: "multi-error"; line: string }
   | { kind: "allowance" }
   | { kind: "compare" }
+  | { kind: "list-categories" }
+  | { kind: "add-category"; name: string; type: TxType }
+  | { kind: "rename-category"; from: string; to: string }
+  | { kind: "delete-category"; name: string }
+  | { kind: "category-help" }
   | { kind: "list-incomes" }
   | { kind: "add-income"; name: string; amountSatang: number; day: number }
   | { kind: "delete-income"; name: string }
@@ -81,6 +86,11 @@ const COMMANDS = new Map<string, ParsedMessage>([
   ["เหลือเท่าไหร่", { kind: "allowance" }],
   ["เทียบเดือน", { kind: "compare" }],
   ["เทียบเดือนก่อน", { kind: "compare" }],
+  ["หมวด", { kind: "list-categories" }],
+  ["หมวดหมู่", { kind: "list-categories" }],
+  ["เพิ่มหมวด", { kind: "category-help" }],
+  ["เปลี่ยนหมวด", { kind: "category-help" }],
+  ["ลบหมวด", { kind: "category-help" }],
   ["รายรับประจำ", { kind: "list-incomes" }],
   ["เป้า", { kind: "list-goals" }],
   ["เป้าออม", { kind: "list-goals" }],
@@ -235,7 +245,7 @@ function parseMulti(text: string): ParsedMessage | null {
 }
 
 // คำสั่งพวกนี้มีจุลภาคในชื่อได้ จึงไม่แยกเป็นหลายรายการ
-const MANAGE = /^(?:เพิ่มบิล|ลบบิล|ลบงบ|งบ\s|เวลาเตือน|รายรับประจำ|ลบรายรับประจำ|เป้า\s|ลบเป้า|ลบยืม)/;
+const MANAGE = /^(?:เพิ่มบิล|ลบบิล|ลบงบ|งบ\s|เวลาเตือน|รายรับประจำ|ลบรายรับประจำ|เป้า\s|ลบเป้า|ลบยืม|(?:เพิ่ม|เปลี่ยน|ลบ)หมวด)/;
 
 function parsePrefixed(text: string): ParsedMessage | null {
   const after = (pattern: RegExp) => pattern.exec(text)?.[1]?.trim();
@@ -261,6 +271,16 @@ function parsePrefixed(text: string): ParsedMessage | null {
     const m = /^([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*น\.?)?$/.exec(time);
     return m ? { kind: "set-remind-time", time: `${m[1]!.padStart(2, "0")}:${m[2]}` } : { kind: "remind-time-help" };
   }
+
+  const addedIncomeCategory = after(/^เพิ่มหมวดรายรับ\s*(.+)$/);
+  if (addedIncomeCategory) return { kind: "add-category", name: addedIncomeCategory, type: "income" };
+  const addedCategory = after(/^เพิ่มหมวด(?:รายจ่าย)?\s*(.+)$/);
+  if (addedCategory) return { kind: "add-category", name: addedCategory, type: "expense" };
+  const renamed = /^เปลี่ยนหมวด\s*(.+?)\s*เป็น\s*(.+)$/.exec(text);
+  if (renamed) return { kind: "rename-category", from: renamed[1]!, to: renamed[2]! };
+  if (text.startsWith("เปลี่ยนหมวด")) return { kind: "category-help" };
+  const removedCategory = after(/^ลบหมวด\s*(.+)$/);
+  if (removedCategory) return { kind: "delete-category", name: removedCategory };
 
   const income = after(/^รายรับประจำ\s*(.+)$/);
   if (income) return parseIncome(income);

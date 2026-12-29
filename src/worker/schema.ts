@@ -16,6 +16,7 @@ export const categories = sqliteTable("categories", {
   name: text("name").notNull(),
   type: text("type", { enum: ["income", "expense"] }).notNull(),
   keywords: text("keywords", { mode: "json" }).$type<string[]>().notNull(),
+  position: integer("position").notNull().default(100),
 });
 
 export const transactions = sqliteTable("transactions", {
@@ -82,3 +83,10 @@ export const reminderSends = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.userId, t.sendDate] })],
 );
+
+/** เฉพาะคอลัมน์ที่ใช้ผ่าน Drizzle ที่เหลืออยู่ใน money-repo.ts */
+export const recurringIncomes = sqliteTable("recurring_incomes", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  categoryId: text("category_id"),
+});

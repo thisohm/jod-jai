@@ -77,6 +77,7 @@ export const HELP: LineMessage = flex("วิธีใช้จดจ่าย: 
         ["เหลือ", "ใช้ได้วันละเท่าไรจนถึงสิ้นเดือน"],
         ["เทียบเดือน", "เดือนก่อนจ่ายหมวดไหนเพิ่มหรือลด"],
         ["งบ อาหาร 5000", "ตั้งงบต่อเดือนของหมวด"],
+        ["หมวด", "ดู เพิ่ม เปลี่ยนชื่อ และลบหมวด"],
       ],
       [chip("ดูสรุป", sayAction("ดูสรุป", "สรุป"), true), chip("ตั้งงบ", typeAction("ตั้งงบ", "งบ "))],
     ),
@@ -459,3 +460,54 @@ export function emptyMessage(eyebrow: string, title: string, detail: string, chi
     footer: footer(...chips),
   });
 }
+
+// ---- หมวด ----
+
+export function categoryListMessage(title: string, categories: { name: string; type: string }[], web?: WebLink): LineMessage {
+  const group = (label: string, type: string) => {
+    const names = categories.filter((c) => c.type === type).map((c) => c.name);
+    return box(
+      "vertical",
+      [
+        t(label, { size: "sm", weight: "bold" }),
+        ...names.map((name) =>
+          box(
+            "horizontal",
+            [
+              box("vertical", [], { width: "10px", height: "10px", cornerRadius: "5px", flex: 0, backgroundColor: type === "income" ? color.income : categoryColor(name) }),
+              t(name, { size: "sm", wrap: true }),
+            ],
+            { spacing: "md", alignItems: "center" },
+          ),
+        ),
+      ],
+      { spacing: "sm" },
+    );
+  };
+  return flex(`${title}: ${categories.map((c) => c.name).join(", ")}`, {
+    type: "bubble",
+    header: header("หมวด", title),
+    body: box(
+      "vertical",
+      [
+        group("รายจ่าย", "expense"),
+        separator(),
+        group("รายรับ", "income"),
+        t("เปลี่ยนชื่อหรือลบ: เปลี่ยนหมวด ใช้จ่าย เป็น ของใช้ หรือ ลบหมวด บันเทิง", { size: "xs", color: color.muted, wrap: true }),
+      ],
+      { ...BODY, spacing: "lg" },
+    ),
+    footer: footer(
+      ...(web ? [chip("แก้ในหน้าเว็บ", openAction("แก้ในหน้าเว็บ", web("view=categories")))] : []),
+      chip("เพิ่มหมวด", typeAction("เพิ่มหมวด", "เพิ่มหมวด "), true),
+    ),
+  });
+}
+
+export const confirmDeleteCategoryMessage = (category: { id: string; name: string }): LineMessage =>
+  emptyMessage("ลบหมวด", category.name, "รายการในหมวดนี้จะย้ายไปหมวดอื่นๆ และงบของหมวดนี้จะถูกลบ", [
+    chip(
+      "ยืนยันลบ",
+      { type: "postback", label: "ยืนยันลบ", data: `action=delete-category&id=${encodeURIComponent(category.id)}`, displayText: `ลบหมวด ${category.name}` },
+    ),
+  ]);

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { TxType } from "./parser";
 import { billOccurrences, categories, processedEvents, transactions, users } from "./schema";
@@ -52,12 +52,25 @@ export function createRepo(d1: D1Database) {
 
   return {
     async ensureUser(lineUserId: string, now: string): Promise<string> {
-      const [row] = await db
-        .insert(users)
-        .values({ id: crypto.randomUUID(), lineUserId, createdAt: now })
-        .onConflictDoUpdate({ target: users.lineUserId, set: { isFollowing: true } })
-        .returning({ id: users.id });
-      return row!.id;
+      const [row] = await d1.batch<{ id: string }>([
+        d1
+          .prepare(
+            `INSERT INTO users (id, line_user_id, created_at) VALUES (?, ?, ?)
+             ON CONFLICT (line_user_id) DO UPDATE SET is_following = 1 RETURNING id`,
+          )
+          .bind(crypto.randomUUID(), lineUserId, now),
+        // ผู้ใช้ใหม่ได้หมวดเริ่มต้นเป็นของตัวเอง
+        d1
+          .prepare(
+            `INSERT INTO categories (id, user_id, name, type, keywords, position)
+             SELECT u.id || ':' || c.id, u.id, c.name, c.type, c.keywords, c.position
+             FROM users u CROSS JOIN categories c
+             WHERE u.line_user_id = ? AND c.user_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM categories mine WHERE mine.user_id = u.id)`,
+          )
+          .bind(lineUserId),
+      ]);
+      return row!.results[0]!.id;
     },
 
     async markUnfollowed(lineUserId: string) {
@@ -65,7 +78,7 @@ export function createRepo(d1: D1Database) {
     },
 
     listCategories(userId: string) {
-      return db.select().from(categories).where(or(isNull(categories.userId), eq(categories.userId, userId)));
+      return db.select().from(categories).where(eq(categories.userId, userId)).orderBy(asc(categories.position), asc(categories.name));
     },
 
     /** event เดิมที่ส่งซ้ำจะได้รายการเดิมกลับไป ไม่สร้างใหม่ */

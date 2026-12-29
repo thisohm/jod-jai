@@ -80,7 +80,7 @@ describe("webhook", () => {
     expect(await rows()).toMatchObject([
       { type: "expense", amount_satang: 6500, note: "กาแฟ", category: "อาหาร", occurred_on: "2027-01-15" },
       { type: "income", amount_satang: 3000000, category: "เงินเดือน" },
-      { type: "expense", amount_satang: 120050, category: "บ้านและบิล", occurred_on: "2027-01-14" },
+      { type: "expense", amount_satang: 120050, category: "จ่ายบิล", occurred_on: "2027-01-14" },
     ]);
     expect(replies).toHaveLength(3);
   });

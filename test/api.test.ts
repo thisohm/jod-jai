@@ -25,6 +25,8 @@ async function call<T = any>(method: string, path: string, body?: unknown, auth 
 const userId = async (line: string) =>
   (await env.DB.prepare("SELECT id FROM users WHERE line_user_id = ?").bind(line).first<string>("id"))!;
 
+const cat = async (id: string, line = "Ume") => `${await userId(line)}:${id}`;
+
 beforeEach(async () => {
   await env.DB.batch([env.DB.prepare("DELETE FROM users")]);
   mockLine();
@@ -77,7 +79,7 @@ describe("transactions", () => {
     expect((await january()).body.items.map((t) => t.note)).toEqual(["กาแฟ", "เงินเดือน"]);
     const get = async (query: string) => (await call<TransactionPage>("GET", `/transactions?${query}`)).body.items.map((t) => t.note);
     expect(await get("date=2027-01-10")).toEqual(["กาแฟ"]);
-    expect(await get("category=exp-food")).toEqual(["กาแฟ", "ข้าว"]);
+    expect(await get(`category=${await cat("exp-food")}`)).toEqual(["กาแฟ", "ข้าว"]);
     expect(await get(`q=${encodeURIComponent("อาหาร")}`)).toEqual(["กาแฟ", "ข้าว"]);
     expect(await get(`q=${encodeURIComponent("%")}`)).toEqual([]);
     expect((await call("GET", "/transactions?month=2027-13")).status).toBe(400);
@@ -85,7 +87,7 @@ describe("transactions", () => {
 
   it("แก้ไขแล้วยอดสรุปตรงกัน", async () => {
     const [tx] = (await january()).body.items as [TransactionDto];
-    const res = await call<TransactionDto>("PATCH", `/transactions/${tx.id}`, input({ amountSatang: 7050, note: " ลาเต้  ร้อน ", categoryId: "exp-fun" }));
+    const res = await call<TransactionDto>("PATCH", `/transactions/${tx.id}`, input({ amountSatang: 7050, note: " ลาเต้  ร้อน ", categoryId: await cat("exp-fun") }));
     expect(res.body).toMatchObject({ amountSatang: 7050, note: "ลาเต้ ร้อน", category: "บันเทิง", occurredOn: "2027-01-05" });
     const month = (await call<MonthDto>("GET", "/months/2027-01")).body;
     expect(month).toMatchObject({ income: 3000000, expense: 7050, expenseByCategory: [{ name: "บันเทิง", total: 7050 }] });
@@ -130,7 +132,7 @@ describe("categories", () => {
   const add = (name: string, keywords: string[] = [], auth = token) =>
     call<CategoryDto>("POST", "/categories", { name, type: "expense", keywords }, auth);
 
-  it("หมวดที่เพิ่มเองใช้เดาในแชตได้ และชนะหมวดกลางเมื่อคำยาวเท่ากัน", async () => {
+  it("หมวดที่เพิ่มเองใช้เดาในแชตได้ และชนะหมวดเริ่มต้นเมื่อคำยาวเท่ากัน", async () => {
     const pet = (await add("สัตว์เลี้ยง", ["อาหารแมว", "กาแฟ"])).body;
     await post([me.say("อาหารแมว 300", at("2027-01-11T12:00")), me.say("กาแฟ 70", at("2027-01-11T12:01"))]);
     const items = (await call<TransactionPage>("GET", "/transactions?date=2027-01-11")).body.items;
@@ -139,7 +141,7 @@ describe("categories", () => {
     expect((await call<TransactionPage>("GET", "/transactions?date=2027-01-11", undefined, otherToken)).body.items[0]!.category).toBe("อาหาร");
   });
 
-  it("ชื่อซ้ำไม่ได้ และแก้หรือลบหมวดกลางหรือของคนอื่นไม่ได้", async () => {
+  it("ชื่อซ้ำไม่ได้ และแก้หรือลบหมวดของคนอื่นและแม่แบบไม่ได้", async () => {
     expect((await add("อาหาร")).status).toBe(409);
     expect((await add("  ")).status).toBe(400);
     const mine = (await add("สัตว์เลี้ยง")).body;
@@ -151,6 +153,21 @@ describe("categories", () => {
     expect((await call("POST", "/transactions", input({ categoryId: mine.id }), otherToken)).status).toBe(400);
   });
 
+  it("หมวดเริ่มต้นเปลี่ยนชื่อและลบได้ มีผลเฉพาะเจ้าของ ยกเว้นอื่นๆ ที่ลบไม่ได้", async () => {
+    const names = async (auth = token) => (await call<CategoryDto[]>("GET", "/categories", undefined, auth)).body.filter((c) => c.type === "expense").map((c) => c.name);
+    const defaults = ["อาหาร", "ช้อปปิ้ง", "จ่ายบิล", "เดินทาง/รถ", "บันเทิง", "ใช้จ่าย", "อื่นๆ"];
+    expect(await names()).toEqual(defaults);
+    expect((await call("PATCH", `/categories/${await cat("exp-food")}`, { name: "ของกิน", keywords: ["กาแฟ"] })).status).toBe(200);
+    expect((await call("DELETE", `/categories/${await cat("exp-home")}`)).status).toBe(204);
+    expect((await call("DELETE", `/categories/${await cat("exp-other")}`)).status).toBe(404);
+    // ข้อความใหม่ต้องไม่สร้างหมวดที่ลบไปแล้วกลับมา
+    await post([me.say("กาแฟ 70", at("2027-01-11T12:01")), me.say("เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 15", at("2027-01-11T12:02"))]);
+    expect(await names()).toEqual(["ของกิน", "ช้อปปิ้ง", "เดินทาง/รถ", "บันเทิง", "ใช้จ่าย", "อื่นๆ"]);
+    expect((await call<TransactionPage>("GET", "/transactions?date=2027-01-11")).body.items[0]!.category).toBe("ของกิน");
+    expect((await call<BillDto[]>("GET", "/bills")).body[0]!.categoryId).toBe(await cat("exp-other"));
+    expect(await names(otherToken)).toEqual(defaults);
+  });
+
   it("ลบหมวดแล้วรายการย้ายไปอื่นๆ", async () => {
     const pet = (await add("สัตว์เลี้ยง")).body;
     await call("POST", "/transactions", input({ categoryId: pet.id }));
@@ -160,7 +177,7 @@ describe("categories", () => {
 });
 
 describe("bills", () => {
-  const bill = (extra = {}) => ({ name: "ค่าเน็ต", amountSatang: 59900, categoryId: "exp-home", repeat: "monthly", dueDay: 20, dueDate: "", installments: null, ...extra });
+  const bill = (extra = {}) => ({ name: "ค่าเน็ต", amountSatang: 59900, categoryId: null as string | null, repeat: "monthly", dueDay: 20, dueDate: "", installments: null, ...extra });
   const list = async (auth = token) => (await call<BillDto[]>("GET", "/bills", undefined, auth)).body;
   const dates = async () =>
     (await env.DB.prepare("SELECT due_date, status FROM bill_occurrences ORDER BY due_date").all<any>()).results.map((o) => `${o.due_date} ${o.status}`);
@@ -179,7 +196,7 @@ describe("bills", () => {
     expect((await call("POST", "/bills", bill())).status).toBe(201);
     expect((await call("POST", "/bills", bill({ name: "ค่าเน็ต " }))).status).toBe(409);
     const [b] = (await list()) as [BillDto];
-    expect((await call("PATCH", `/bills/${b.id}`, bill({ name: "เน็ตบ้าน", amountSatang: null, categoryId: "exp-fun" }))).status).toBe(204);
+    expect((await call("PATCH", `/bills/${b.id}`, bill({ name: "เน็ตบ้าน", amountSatang: null, categoryId: await cat("exp-fun") }))).status).toBe(204);
     expect(await list()).toMatchObject([{ name: "เน็ตบ้าน", amountSatang: null, category: "บันเทิง", next: { dueDate: "2027-01-20" } }]);
     expect(await dates()).toEqual(["2027-01-20 open", "2027-02-20 open"]);
     await call("PATCH", `/bills/${b.id}`, bill({ dueDay: 31 }));

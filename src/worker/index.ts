@@ -3,6 +3,7 @@ import api from "./api";
 import { createBillRepo } from "./bill-repo";
 import { handleEvent } from "./handler";
 import { type LineEvent, reply, verifySignature } from "./line";
+import { createWebRepo } from "./web-repo";
 import { createMoneyRepo } from "./money-repo";
 import { runReminders } from "./reminders";
 import { createRepo } from "./repo";
@@ -26,7 +27,7 @@ app.post("/webhook", async (c) => {
   const web = c.env.LIFF_ID ? (query: string) => `https://liff.line.me/${c.env.LIFF_ID}?${query}` : undefined;
   for (const event of events) {
     // ถ้าเขียน D1 ไม่สำเร็จจะ throw แล้วตอบ 500 เพื่อให้ LINE ส่งซ้ำ
-    const messages = await handleEvent(event, { repo, bills, money, web });
+    const messages = await handleEvent(event, { repo, bills, money, web, categoriesOf: (userId) => createWebRepo(c.env.DB, userId) });
     if (messages.length > 0 && event.replyToken) {
       c.executionCtx.waitUntil(reply(event.replyToken, messages, c.env.LINE_CHANNEL_ACCESS_TOKEN));
     }

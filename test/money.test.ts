@@ -195,3 +195,23 @@ describe("ยืมเงิน", () => {
     expect(JSON.stringify(line.pushes[0]!.message)).toContain("บอย");
   });
 });
+
+describe("หมวดในแชต", () => {
+  it("เพิ่ม เปลี่ยนชื่อ ลบ และใช้ชื่อบางส่วนกับงบ", async () => {
+    await say(["เพิ่มหมวด สัตว์เลี้ยง", "2027-01-10T09:00"], ["เพิ่มหมวด สัตว์เลี้ยง", "2027-01-10T09:01"]);
+    expect(lastReply()).toContain("อยู่แล้ว");
+    await say(["เปลี่ยนหมวด สัตว์เลี้ยง เป็น แมว", "2027-01-10T09:02"], ["ค่าแมว 100", "2027-01-10T09:03"], ["งบ รถ 2000", "2027-01-10T09:04"]);
+    expect(lastReply()).toContain("เดินทาง/รถ");
+    await say(["ลบหมวด แมว", "2027-01-10T09:05"]);
+    const category = async () =>
+      (await all("SELECT c.name FROM transactions t JOIN categories c ON c.id = t.category_id")).map((r) => r.name);
+    expect(await category()).toEqual(["แมว"]);
+    const data = findData("delete-category");
+    await post([other.press(data, at("2027-01-10T09:06"))]);
+    expect(await category()).toEqual(["แมว"]);
+    await post([me.press(data, at("2027-01-10T09:07"))]);
+    expect(await category()).toEqual(["อื่นๆ"]);
+    await say(["ลบหมวด อื่นๆ", "2027-01-10T09:08"]);
+    expect(lastReply()).toContain("ลบหมวด อื่นๆ ไม่ได้");
+  });
+});

@@ -2,11 +2,13 @@ import { lastMonth } from "../shared/installments";
 import { formatBaht } from "../shared/money";
 import type { AllowanceDto } from "../shared/api-types";
 import type { BillRepo } from "./bill-repo";
-import { guessCategory } from "./categories";
+import { type Category, guessBillCategory, guessCategory, isOther } from "./categories";
 import { bangkokDate, dateInMonth, formatDate, monthlyDueDates, resolveDate } from "./date";
 import type { LineEvent, LineMessage, QuickReply } from "./line";
 import {
   billListMessage,
+  categoryListMessage,
+  confirmDeleteCategoryMessage,
   budgetListMessage,
   budgetSetMessage,
   deletedMessage,
@@ -30,6 +32,7 @@ import {
 } from "./money-messages";
 import type { MoneyRepo } from "./money-repo";
 import { type DayMonth, type Entry, type ParsedMessage, parseMessage, type Schedule } from "./parser";
+import type { WebRepo } from "./web-repo";
 import { dueMessages } from "./reminders";
 import type { Repo, TxView } from "./repo";
 
@@ -38,6 +41,7 @@ export interface Services {
   bills: BillRepo;
   money: MoneyRepo;
   web?: WebLink;
+  categoriesOf: (userId: string) => WebRepo;
 }
 
 interface Context extends Services {
@@ -136,6 +140,9 @@ async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | nu
     if (data.get("action") === "delete") {
       return text((await ctx.repo.deleteTransaction(ctx.userId, id)) ? "ลบรายการแล้ว" : "รายการนี้ถูกลบไปแล้ว");
     }
+    if (data.get("action") === "delete-category") {
+      return text((await ctx.categoriesOf(ctx.userId).deleteCategory(id)) ? "ลบหมวดแล้ว รายการเดิมย้ายไปหมวดอื่นๆ" : "หมวดนี้ถูกลบไปแล้ว");
+    }
     if (data.get("action") === "delete-batch") {
       const count = await ctx.repo.deleteBatch(ctx.userId, id);
       return text(count > 0 ? `ลบแล้ว ${count} รายการ` : "รายการชุดนี้ถูกลบไปแล้ว");
@@ -188,6 +195,15 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
       const [current, previous] = await compareLastMonth(ctx);
       return compareMessage(current, previous);
     }
+
+    case "category-help":
+      return text("พิมพ์แบบนี้\n\nเพิ่มหมวด สัตว์เลี้ยง\nเพิ่มหมวดรายรับ ค่าเช่าห้อง\nเปลี่ยนหมวด ใช้จ่าย เป็น ของใช้\nลบหมวด สัตว์เลี้ยง");
+    case "list-categories":
+      return categoryListMessage("หมวดของคุณ", await repo.listCategories(userId), ctx.web);
+    case "add-category":
+    case "rename-category":
+    case "delete-category":
+      return manageCategory(ctx, parsed);
 
     case "income-help":
       return text("ยังไม่ได้ตั้งรายรับประจำ พิมพ์ชื่อ ยอด และวันที่ เช่น\n\nรายรับประจำ เงินเดือน 30000 ทุกวันที่ 25\nรายรับประจำ ค่าเช่า 6000 ทุกสิ้นเดือน");
@@ -284,8 +300,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
     case "set-budget":
     case "delete-budget": {
       const expense = (await repo.listCategories(userId)).filter((c) => c.type === "expense");
-      const wanted = parsed.category.toLowerCase();
-      const category = expense.find((c) => c.name.toLowerCase() === wanted);
+      const category = findCategory(expense, parsed.category);
       if (!category) {
         return text(`ไม่มีหมวด ${parsed.category}\nหมวดที่มี: ${expense.map((c) => c.name).join(", ")}`);
       }
@@ -348,7 +363,7 @@ async function addEntry(ctx: Context, entry: Extract<ParsedMessage, { kind: "ent
   const hints: string[] = [];
   if (entry.type === "expense") {
     // "เงินเดือน 30000" ไม่มี + จึงเป็นรายจ่ายตามกติกา แต่น่าจะเป็นการลืมใส่
-    if (guessCategory(entry.note, "income", all)?.id === "inc-salary") {
+    if (guessCategory(entry.note, "income", all)?.id.endsWith(":inc-salary")) {
       hints.push("ถ้าเป็นรายรับ กดลบแล้วพิมพ์ใหม่โดยใส่ + นำหน้า");
     }
     // จดเองแล้วกด จ่ายแล้ว ทีหลัง ยอดจะซ้ำ
@@ -379,13 +394,11 @@ async function addBill(ctx: Context, bill: Extract<ParsedMessage, { kind: "add-b
   if (!due) return text("ยังไม่ได้เพิ่มบิล ไม่มีวันที่นี้ในปฏิทิน");
   if (due < ctx.today) return text("ยังไม่ได้เพิ่มบิล วันครบกำหนดผ่านไปแล้ว");
   const all = await ctx.repo.listCategories(ctx.userId);
-  const guessed = guessCategory(bill.name, "expense", all);
   const added = await ctx.bills.addBill(
     {
       id: crypto.randomUUID(),
       userId: ctx.userId,
-      // เดาไม่ออกให้ลงหมวดบิล ดีกว่าอื่นๆ
-      categoryId: guessed && guessed.id !== "exp-other" ? guessed.id : "exp-home",
+      categoryId: guessBillCategory(bill.name, all)?.id ?? null,
       name: bill.name,
       amountSatang: bill.amountSatang,
       repeat: bill.schedule.repeat,
@@ -520,4 +533,41 @@ async function repayLoan(ctx: Context, person: string, amountSatang: number | nu
   const left = await find();
   const who = loan.direction === "lent" ? `${loan.person} คืนเรา` : `เราคืน ${loan.person}`;
   return left ? loanListMessage(`${who} ${formatBaht(amount)} บาท`, [left], today) : text(`${who} ${formatBaht(amount)} บาท ครบแล้ว`);
+}
+
+/** ชื่อตรงกันก่อน ถ้าไม่มีให้ใช้บางส่วนของชื่อได้เมื่อตรงหมวดเดียว เช่น "รถ" คือ เดินทาง/รถ */
+function findCategory<T extends Category>(all: T[], name: string): T | undefined {
+  const wanted = name.toLowerCase();
+  const partial = all.filter((c) => c.name.toLowerCase().includes(wanted));
+  return all.find((c) => c.name.toLowerCase() === wanted) ?? (partial.length === 1 ? partial[0] : undefined);
+}
+
+const MAX_CATEGORY_NAME = 30;
+
+async function manageCategory(
+  ctx: Context,
+  parsed: Extract<ParsedMessage, { kind: "add-category" | "rename-category" | "delete-category" }>,
+): Promise<LineMessage> {
+  const web = ctx.categoriesOf(ctx.userId);
+  const all = await ctx.repo.listCategories(ctx.userId);
+  const list = async (title: string) => categoryListMessage(title, await ctx.repo.listCategories(ctx.userId), ctx.web);
+  const name = parsed.kind === "rename-category" ? parsed.to : parsed.name;
+  if (parsed.kind !== "delete-category" && name.length > MAX_CATEGORY_NAME) return text(`ชื่อหมวดยาวได้ไม่เกิน ${MAX_CATEGORY_NAME} ตัวอักษร`);
+
+  if (parsed.kind === "add-category") {
+    const result = await web.createCategory({ name, type: parsed.type, keywords: [] });
+    if (result === "taken") return text(`มีหมวด ${name} อยู่แล้ว`);
+    if (result === "too-many") return text("มีหมวดได้ไม่เกิน 50 หมวด");
+    return list(`เพิ่มหมวด ${name} แล้ว`);
+  }
+  const wanted = parsed.kind === "rename-category" ? parsed.from : parsed.name;
+  const category = findCategory(all, wanted);
+  if (!category) return text(`ไม่มีหมวด ${wanted} หรือมีหลายหมวดที่คล้ายกัน พิมพ์ หมวด เพื่อดูชื่อเต็ม`);
+  if (parsed.kind === "rename-category") {
+    const result = await web.updateCategory(category.id, { name, keywords: category.keywords });
+    if (result === "taken") return text(`มีหมวด ${name} อยู่แล้ว`);
+    return list(`เปลี่ยน ${category.name} เป็น ${name} แล้ว`);
+  }
+  if (isOther(category.id)) return text(`ลบหมวด ${category.name} ไม่ได้ เพราะใช้เก็บรายการที่เดาหมวดไม่ออก แต่เปลี่ยนชื่อได้`);
+  return confirmDeleteCategoryMessage(category);
 }

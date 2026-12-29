@@ -64,7 +64,7 @@ function remove() {
       <p v-if="confirming" class="muted">รายการในหมวดนี้จะย้ายไปหมวดอื่นๆ และงบของหมวดนี้จะถูกลบ</p>
       <p v-if="problem" class="expense" role="alert">{{ problem }}</p>
       <div class="actions">
-        <button v-if="category" type="button" class="danger" :disabled="busy" @click="remove">{{ confirming ? "กดอีกครั้งเพื่อลบ" : "ลบ" }}</button>
+        <button v-if="category?.removable" type="button" class="danger" :disabled="busy" @click="remove">{{ confirming ? "กดอีกครั้งเพื่อลบ" : "ลบ" }}</button>
         <button class="primary" :disabled="busy">{{ category ? "บันทึก" : "เพิ่มหมวด" }}</button>
       </div>
     </form>

@@ -212,7 +212,7 @@ api.post("/categories", async (c) => {
   if (!isType(body.type)) return c.json({ error: "เลือกรายรับหรือรายจ่าย" }, 400);
   const result = await c.var.web.createCategory({ ...input, type: body.type });
   if (result === "taken") return c.json({ error: CATEGORY_TAKEN }, 409);
-  if (result === "too-many") return c.json({ error: "เพิ่มหมวดเองได้ไม่เกิน 50 หมวด" }, 400);
+  if (result === "too-many") return c.json({ error: "มีหมวดได้ไม่เกิน 50 หมวด" }, 400);
   return c.json(result, 201);
 });
 
@@ -221,14 +221,14 @@ api.patch("/categories/:id", async (c) => {
   if (typeof input === "string") return c.json({ error: input }, 400);
   const result = await c.var.web.updateCategory(c.req.param("id"), input);
   if (result === "taken") return c.json({ error: CATEGORY_TAKEN }, 409);
-  if (result === "not-found") return c.json({ error: "ไม่พบหมวดนี้ หรือเป็นหมวดกลางที่แก้ไม่ได้" }, 404);
+  if (result === "not-found") return c.json({ error: "ไม่พบหมวดนี้" }, 404);
   return c.json(result);
 });
 
 api.delete("/categories/:id", async (c) =>
   (await c.var.web.deleteCategory(c.req.param("id")))
     ? c.body(null, 204)
-    : c.json({ error: "ไม่พบหมวดนี้ หรือเป็นหมวดกลางที่ลบไม่ได้" }, 404),
+    : c.json({ error: "ไม่พบหมวดนี้ หรือเป็นหมวดอื่นๆ ที่ลบไม่ได้" }, 404),
 );
 
 export default api;
