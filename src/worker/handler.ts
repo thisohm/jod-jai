@@ -1,19 +1,21 @@
+import { lastMonth } from "../shared/installments";
+import { formatBaht } from "../shared/money";
 import type { BillRepo } from "./bill-repo";
 import { guessCategory } from "./categories";
-import { bangkokDate, monthlyDueDates, resolveDate } from "./date";
+import { bangkokDate, dateInMonth, monthlyDueDates, resolveDate } from "./date";
 import type { LineEvent, LineMessage } from "./line";
 import {
   billListMessage,
   budgetListMessage,
   budgetSetMessage,
   deletedMessage,
-  formatBaht,
   HELP,
   noBillsMessage,
   savedMessage,
   settingsMessage,
   summaryMessage,
   text,
+  type WebLink,
 } from "./messages";
 import { type ParsedMessage, parseMessage, type Schedule } from "./parser";
 import type { Repo, TxView } from "./repo";
@@ -27,10 +29,11 @@ interface Context {
   timestamp: number;
   now: string;
   today: string;
+  web?: WebLink;
 }
 
 /** ประมวลผล event เดียว คืนข้อความที่จะตอบ หรือ [] ถ้าไม่ต้องตอบ */
-export async function handleEvent(event: LineEvent, repo: Repo, bills: BillRepo): Promise<LineMessage[]> {
+export async function handleEvent(event: LineEvent, repo: Repo, bills: BillRepo, web?: WebLink): Promise<LineMessage[]> {
   const lineUserId = event.source?.userId;
   // MVP รองรับแชต 1:1 เท่านั้น
   if (event.mode === "standby" || event.source?.type !== "user" || !lineUserId) return [];
@@ -46,7 +49,7 @@ export async function handleEvent(event: LineEvent, repo: Repo, bills: BillRepo)
   if (event.type === "follow") return [HELP];
 
   const today = bangkokDate(event.timestamp);
-  const ctx: Context = { repo, bills, userId, eventId: event.webhookEventId, timestamp: event.timestamp, now, today };
+  const ctx: Context = { repo, bills, userId, eventId: event.webhookEventId, timestamp: event.timestamp, now, today, web };
   const message = await respond(event, ctx);
   if (!message) return [];
   if (!event.replyToken) return [message];
@@ -84,9 +87,11 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
     case "invalid-amount":
       return text("ยังไม่ได้บันทึก อ่านยอดเงินไม่ได้ ลองพิมพ์ เช่น ค่าไฟ 1,200.50");
     case "summary": {
-      const from = parsed.period === "day" ? today : `${today.slice(0, 7)}-01`;
-      const to = parsed.period === "day" ? today : `${today.slice(0, 7)}-31`;
-      return summaryMessage(await repo.summarize(userId, from, to), parsed.period, today);
+      if (parsed.period === "day") return summaryMessage(await repo.summarize(userId, today, today), "day", today, ctx.web);
+      const date =
+        parsed.period === "month" ? today : dateInMonth(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, 1);
+      const month = date.slice(0, 7);
+      return summaryMessage(await repo.summarize(userId, `${month}-01`, `${month}-31`), "month", date, ctx.web);
     }
     case "delete-last": {
       const deleted = await repo.deleteLatest(userId, ctx.eventId, now);
@@ -98,7 +103,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
 
     case "add-bill-help":
       return text(
-        "ยังไม่ได้เพิ่มบิล พิมพ์ชื่อ ยอด และวันครบกำหนด เช่น\n\nเพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5\nเพิ่มบิล ค่าเช่า 6000 ทุกสิ้นเดือน\nเพิ่มบิล ประกันรถ 8000 15/3\n\nถ้ายอดไม่คงที่ ไม่ต้องใส่ยอด เช่น\nเพิ่มบิล ค่าไฟ ทุกวันที่ 20",
+        "ยังไม่ได้เพิ่มบิล พิมพ์ชื่อ ยอด และวันครบกำหนด เช่น\n\nเพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5\nเพิ่มบิล ค่าเช่า 6000 ทุกสิ้นเดือน\nเพิ่มบิล ประกันรถ 8000 15/3\nเพิ่มบิล ผ่อนมือถือ 1500 ทุกวันที่ 5 10 งวด\n\nผ่อนไปแล้วบางส่วน ใส่งวดถัดไป เช่น งวด 4/10\nถ้ายอดไม่คงที่ ไม่ต้องใส่ยอด เช่น\nเพิ่มบิล ค่าไฟ ทุกวันที่ 20",
       );
     case "add-bill":
       return addBill(ctx, parsed);
@@ -111,7 +116,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
     case "list-bills": {
       const list = await bills.listBills(userId, today);
       return list.length > 0
-        ? billListMessage("บิลที่ยังไม่จ่าย", list, today, "ลบบิลได้โดยพิมพ์ ลบบิล ตามด้วยชื่อ")
+        ? billListMessage("บิลที่ยังไม่จ่าย", list, today, ctx.web ? undefined : "ลบบิลได้โดยพิมพ์ ลบบิล ตามด้วยชื่อ", ctx.web)
         : noBillsMessage();
     }
     case "pay": {
@@ -171,7 +176,7 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
 /** ข้อความยืนยันพร้อมสถานะงบของเดือนที่รายการนั้นอยู่ */
 async function saved(ctx: Context, tx: TxView, hints: string[] = []): Promise<LineMessage> {
   const budgets = tx.type === "expense" ? await ctx.bills.listBudgets(ctx.userId, tx.occurredOn) : [];
-  return savedMessage(tx, budgets.find((b) => b.category === tx.category), hints);
+  return savedMessage(tx, { budget: budgets.find((b) => b.category === tx.category), hints, web: ctx.web });
 }
 
 async function addEntry(ctx: Context, entry: Extract<ParsedMessage, { kind: "entry" }>): Promise<LineMessage> {
@@ -234,6 +239,8 @@ async function addBill(ctx: Context, bill: Extract<ParsedMessage, { kind: "add-b
       firstDueDate: due,
       dueDay: bill.schedule.day,
       createdOn: ctx.today,
+      installmentsTotal: bill.installments?.total ?? null,
+      lastMonth: bill.installments ? lastMonth(due, bill.installments.next, bill.installments.total) : null,
     },
     ctx.today,
   );
@@ -245,6 +252,7 @@ async function addBill(ctx: Context, bill: Extract<ParsedMessage, { kind: "add-b
     list.filter((b) => b.name === bill.name),
     ctx.today,
     `จะเตือนล่วงหน้า 3 วัน, วันครบกำหนด และเลย 1 วัน เวลา ${remindTime} น.`,
+    ctx.web,
   );
 }
 
@@ -261,5 +269,6 @@ async function payBill(
   if ("needsAmount" in result) {
     return text(`บิลนี้ยอดไม่คงที่ พิมพ์ยอดที่จ่ายจริง เช่น จ่าย ${result.needsAmount} 1250`);
   }
-  return saved(ctx, result);
+  const { tx, finished } = result;
+  return saved(ctx, tx, finished ? [`จ่ายครบ ${finished} งวดแล้ว บิลนี้จะไม่เตือนอีก`] : []);
 }

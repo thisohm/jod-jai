@@ -23,17 +23,6 @@ export const color = {
   warnSoft: "#FFF3D6",
 } as const;
 
-const CATEGORY_COLORS: Record<string, string> = {
-  อาหาร: "#F28C28",
-  เดินทาง: "#2F80ED",
-  บ้านและบิล: "#6C5CE7",
-  ช้อปปิ้ง: "#E84393",
-  สุขภาพ: "#00A78E",
-  บันเทิง: "#9B51E0",
-  หนี้และผ่อนชำระ: "#B23A48",
-};
-export const categoryColor = (name: string | null) => CATEGORY_COLORS[name ?? ""] ?? "#8792AB";
-
 export const text = (value: string, props: Omit<messagingApi.FlexText, "type" | "text"> = {}): Component => ({
   type: "text",
   text: value,
@@ -108,5 +97,7 @@ export const typeAction = (label: string, fillInText?: string): Action => ({
   inputOption: "openKeyboard",
   ...(fillInText ? { fillInText } : {}),
 });
+
+export const openAction = (label: string, uri: string): Action => ({ type: "uri", label, uri });
 
 export const sayAction = (label: string, message = label): Action => ({ type: "message", label, text: message });

@@ -14,6 +14,13 @@
 	"triggers": {
 		"crons": ["*/15 * * * *"]
 	},
+	// LIFF ID จาก LINE Login channel (ไม่ใช่ความลับ) เว้นว่างไว้ ปุ่มที่เปิดหน้าเว็บจะไม่แสดง
+	"vars": { "LIFF_ID": "" },
+	"assets": {
+		"directory": "./dist/liff",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*", "/webhook", "/health"]
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",
@@ -31,6 +38,7 @@
 					"LINE_CHANNEL_ACCESS_TOKEN"
 				]
 			},
+			"vars": { "LIFF_ID": "" },
 			"d1_databases": [
 				{
 					"binding": "DB",

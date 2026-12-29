@@ -48,6 +48,8 @@ export const bills = sqliteTable("bills", {
   remindBefore: integer("remind_before").notNull().default(3),
   isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
   createdOn: text("created_on").notNull(),
+  installmentsTotal: integer("installments_total"),
+  lastMonth: text("last_month"),
 });
 
 export const billOccurrences = sqliteTable("bill_occurrences", {

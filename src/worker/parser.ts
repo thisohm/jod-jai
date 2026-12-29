@@ -1,4 +1,8 @@
-export type TxType = "income" | "expense";
+import type { TxType } from "../shared/api-types";
+import { MAX_INSTALLMENTS } from "../shared/installments";
+import { toSatang } from "../shared/money";
+
+export type { TxType };
 
 /** วันครบกำหนดตามที่ผู้ใช้พิมพ์ ยังไม่ได้เทียบกับวันนี้ */
 export type Schedule =
@@ -6,7 +10,7 @@ export type Schedule =
   | { repeat: "once"; day: number; month?: number; year?: number };
 
 export type ParsedMessage =
-  | { kind: "add-bill"; name: string; amountSatang: number | null; schedule: Schedule }
+  | { kind: "add-bill"; name: string; amountSatang: number | null; schedule: Schedule; installments: { next: number; total: number } | null }
   | { kind: "add-bill-help" }
   | { kind: "delete-bill"; name: string }
   | { kind: "list-bills" }
@@ -19,7 +23,7 @@ export type ParsedMessage =
   | { kind: "set-remind-time"; time: string }
   | { kind: "remind-time-help" }
   | { kind: "set-remind-daily"; on: boolean }
-  | { kind: "summary"; period: "day" | "month" }
+  | { kind: "summary"; period: "day" | "month" | "last-month" }
   | { kind: "delete-last" }
   | { kind: "help" }
   | { kind: "multi-line" }
@@ -29,6 +33,8 @@ export type ParsedMessage =
 const COMMANDS = new Map<string, ParsedMessage>([
   ["สรุป", { kind: "summary", period: "month" }],
   ["สรุปเดือนนี้", { kind: "summary", period: "month" }],
+  ["สรุปเดือนก่อน", { kind: "summary", period: "last-month" }],
+  ["สรุปเดือนที่แล้ว", { kind: "summary", period: "last-month" }],
   ["สรุปวันนี้", { kind: "summary", period: "day" }],
   ["ลบล่าสุด", { kind: "delete-last" }],
   ["วิธีใช้", { kind: "help" }],
@@ -50,17 +56,8 @@ const DAY_WORDS: [string, number][] = [
   ["วันนี้", 0],
 ];
 
-const MAX_SATANG = 9_999_999_999; // 99,999,999.99 บาท
 const MAX_NOTE = 200;
 const MAX_BILL_NAME = 40;
-const AMOUNT = /^(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d{1,2})?$/;
-
-function toSatang(raw: string): number | null {
-  if (!AMOUNT.test(raw)) return null;
-  const [baht = "0", fraction = ""] = raw.replaceAll(",", "").split(".");
-  const satang = Number(baht) * 100 + Number(fraction.padEnd(2, "0"));
-  return satang > 0 && satang <= MAX_SATANG ? satang : null;
-}
 
 /** ตัดยอดเงินท้ายข้อความ: amount เป็น undefined เมื่อไม่มี และ null เมื่อมีแต่อ่านไม่ได้ */
 function splitTrailingAmount(text: string): { name: string; amount: number | null | undefined } {
@@ -83,13 +80,26 @@ function parseSchedule(text: string): { rest: string; schedule: Schedule } | nul
   return m && { rest: m[1]!, schedule: { repeat: "once", day: Number(m[2]) } };
 }
 
+/** ท้ายข้อความ "5 งวด" หรือ "งวด 4/5" (งวดถัดไปคืองวดที่ 4) */
+function parseInstallments(text: string): { rest: string; next: number; total: number } | null {
+  let m = /^(.*?)\s*งวด(?:ที่)?\s*(\d{1,3})\s*\/\s*(\d{1,3})$/.exec(text);
+  if (m) return { rest: m[1]!, next: Number(m[2]), total: Number(m[3]) };
+  m = /^(.*\S)\s+(?:จำนวน\s*)?(\d{1,3})\s*งวด$/.exec(text);
+  return m && { rest: m[1]!, next: 1, total: Number(m[2]) };
+}
+
 function parseAddBill(text: string): ParsedMessage {
-  const parsed = parseSchedule(text);
+  const installments = parseInstallments(text);
+  const parsed = parseSchedule(installments?.rest ?? text);
   if (!parsed || parsed.schedule.day < 1 || parsed.schedule.day > 31) return { kind: "add-bill-help" };
+  if (installments) {
+    const { next, total } = installments;
+    if (parsed.schedule.repeat !== "monthly" || next < 1 || total < next || total > MAX_INSTALLMENTS) return { kind: "add-bill-help" };
+  }
   const { name, amount } = splitTrailingAmount(parsed.rest);
   if (amount === null) return { kind: "invalid-amount" };
   if (!name || name.length > MAX_BILL_NAME) return { kind: "add-bill-help" };
-  return { kind: "add-bill", name, amountSatang: amount ?? null, schedule: parsed.schedule };
+  return { kind: "add-bill", name, amountSatang: amount ?? null, schedule: parsed.schedule, installments: installments && { next: installments.next, total: installments.total } };
 }
 
 function parsePrefixed(text: string): ParsedMessage | null {

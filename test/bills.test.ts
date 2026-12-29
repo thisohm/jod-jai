@@ -53,6 +53,32 @@ describe("บิล", () => {
     },
   );
 
+  it("บิล 5 งวด เตือน 5 เดือนแล้วหยุด พร้อมบอกเลขงวด", async () => {
+    await post([me.say("เพิ่มบิล ผ่อนมือถือ 1500 ทุกวันที่ 5 5 งวด", at("2027-01-01T12:00"))]);
+    expect(lastReply()).toContain("ผ่อนมือถือ งวด 1/5");
+    const seen: string[] = [];
+    for (let month = 1; month <= 8; month++) {
+      const m = `2027-0${month}`;
+      await cron(at(`${m}-01T00:00`));
+      await cron(at(`${m}-05T08:00`));
+      const text = JSON.stringify(line.pushes.at(-1)?.message ?? "");
+      seen.push(line.pushes.length > seen.filter(Boolean).length ? (/งวด (\d\/\d)/.exec(text)?.[1] ?? "?") : "");
+      if (seen.at(-1)) await post([me.say("จ่าย ผ่อนมือถือ", at(`${m}-05T09:00`))]);
+    }
+    expect(seen).toEqual(["1/5", "2/5", "3/5", "4/5", "5/5", "", "", ""]);
+    expect(lastReply()).toContain("จ่ายครบ 5 งวดแล้ว");
+    expect((await transactions()).map((t) => t.note)).toEqual(["1/5", "2/5", "3/5", "4/5", "5/5"].map((n) => `ผ่อนมือถือ งวด ${n}`));
+  });
+
+  it("ผ่อนไปแล้วบางงวด เริ่มที่งวดกลางได้", async () => {
+    await post([me.say("เพิ่มบิล ผ่อนรถ 8,500 ทุกวันที่ 5 งวดที่ 48/60", at("2027-01-01T12:00"))]);
+    expect(lastReply()).toContain("ผ่อนรถ งวด 48/60");
+    for (const bad of ["เพิ่มบิล a 1 ทุกวันที่ 5 งวด 6/5", "เพิ่มบิล b 1 15/3 5 งวด", "เพิ่มบิล c 1 ทุกวันที่ 5 0 งวด"]) {
+      await post([me.say(bad, at("2027-01-01T12:01"))]);
+      expect(lastReply()).toContain("ยังไม่ได้เพิ่มบิล");
+    }
+  });
+
   it("ชื่อซ้ำไม่ได้ และผู้ใช้อื่นไม่เห็นบิลกัน", async () => {
     await post([
       me.say("เพิ่มบิล Netflix 419 ทุกวันที่ 5", at("2027-01-10T12:00")),

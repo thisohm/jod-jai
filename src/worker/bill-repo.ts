@@ -1,6 +1,8 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { monthlyDueDates } from "./date";
+import { installmentLabel, installmentNo, lastMonth } from "../shared/installments";
+import { dateInMonth, monthlyDueDates } from "./date";
+import type { BillDto, BillInput } from "../shared/api-types";
 import { type TxView, txColumns } from "./repo";
 import { billOccurrences, bills, budgets, categories, reminderSends, transactions, users } from "./schema";
 
@@ -10,6 +12,8 @@ export interface DueBill {
   name: string;
   amountSatang: number | null;
   dueDate: string;
+  /** เช่น "4/5" */
+  installment: string | null;
 }
 
 export interface BudgetView {
@@ -32,8 +36,18 @@ const dueColumns = {
   name: bills.name,
   amountSatang: bills.amountSatang,
   dueDate: billOccurrences.dueDate,
+  total: bills.installmentsTotal,
+  last: bills.lastMonth,
 };
 
+type DueRow = Omit<DueBill, "installment"> & { total: number | null; last: string | null };
+const toDue = ({ total, last, ...row }: DueRow): DueBill => ({ ...row, installment: installmentLabel(total, last, row.dueDate) });
+
+/** ชื่อพร้อมเลขงวด ใช้ทั้งในข้อความเตือนและชื่อรายจ่าย */
+export const billTitle = (bill: { name: string; installment: string | null }) =>
+  bill.installment ? `${bill.name} งวด ${bill.installment}` : bill.name;
+
+const withinLast = (date: string, last: string | null | undefined) => !last || date.slice(0, 7) <= last;
 const monthRange = (date: string) => [`${date.slice(0, 7)}-01`, `${date.slice(0, 7)}-31`] as const;
 
 // เตือนล่วงหน้า, วันครบกำหนด และเลย 1 วัน แต่ไม่เตือนในวันที่เพิ่งเพิ่มบิล
@@ -47,13 +61,15 @@ const remindsOn = (today: string) => sql`(
 export function createBillRepo(d1: D1Database) {
   const db = drizzle(d1);
 
-  const openBills = (userId: string) =>
-    db
+  const openBills = async (userId: string): Promise<DueBill[]> => {
+    const rows = await db
       .select(dueColumns)
       .from(billOccurrences)
       .innerJoin(bills, eq(bills.id, billOccurrences.billId))
       .where(and(eq(bills.userId, userId), eq(billOccurrences.status, "open")))
       .orderBy(asc(billOccurrences.dueDate), asc(bills.name));
+    return rows.map(toDue);
+  };
 
   const transactionBy = async (userId: string, where: ReturnType<typeof eq>): Promise<TxView | undefined> => {
     const [row] = await db
@@ -64,25 +80,28 @@ export function createBillRepo(d1: D1Database) {
     return row;
   };
 
+  /** บิลที่ยังใช้อยู่: มีงวดค้าง หรือเป็นรายเดือนที่ยังมีงวดต้องสร้างอีก */
+  const isLive = sql`(
+    EXISTS (SELECT 1 FROM bill_occurrences o WHERE o.bill_id = ${bills.id} AND o.status = 'open')
+    OR (${bills.repeat} = 'monthly' AND (${bills.lastMonth} IS NULL OR ${bills.lastMonth} > coalesce(
+      (SELECT max(substr(o.due_date, 1, 7)) FROM bill_occurrences o WHERE o.bill_id = ${bills.id}), ''))))`;
+
+  const nameTaken = async (userId: string, name: string, exceptId = "") => {
+    const [row] = await db
+      .select({ id: bills.id })
+      .from(bills)
+      .where(and(eq(bills.userId, userId), ne(bills.id, exceptId), sql`lower(${bills.name}) = lower(${name})`, isLive));
+    return row !== undefined;
+  };
+
   return {
     /** คืน false ถ้ามีบิลชื่อนี้ที่ยังใช้อยู่ */
     async addBill(bill: typeof bills.$inferInsert, today: string): Promise<boolean> {
-      const [existing] = await db
-        .select({ id: bills.id })
-        .from(bills)
-        .where(
-          and(
-            eq(bills.userId, bill.userId),
-            sql`lower(${bills.name}) = lower(${bill.name})`,
-            sql`(${bills.repeat} = 'monthly' OR EXISTS (
-              SELECT 1 FROM bill_occurrences o WHERE o.bill_id = ${bills.id} AND o.status = 'open'))`,
-          ),
-        );
-      if (existing) return false;
+      if (await nameTaken(bill.userId, bill.name)) return false;
       const dates =
         bill.repeat === "once"
           ? [bill.firstDueDate]
-          : monthlyDueDates(today, bill.dueDay).filter((d) => d >= bill.firstDueDate);
+          : monthlyDueDates(today, bill.dueDay).filter((d) => d >= bill.firstDueDate && withinLast(d, bill.lastMonth));
       await db.batch([
         db.insert(bills).values(bill),
         db
@@ -90,6 +109,108 @@ export function createBillRepo(d1: D1Database) {
           .values(dates.map((dueDate) => ({ id: crypto.randomUUID(), billId: bill.id, dueDate }))),
       ]);
       return true;
+    },
+
+    async liveBills(userId: string, today: string): Promise<BillDto[]> {
+      const [rows, open] = await Promise.all([
+        db
+          .select({
+            id: bills.id,
+            name: bills.name,
+            amountSatang: bills.amountSatang,
+            categoryId: bills.categoryId,
+            category: sql<string | null>`${categories.name}`.as("category_name"),
+            repeat: bills.repeat,
+            dueDay: bills.dueDay,
+            total: bills.installmentsTotal,
+            last: bills.lastMonth,
+            latest: sql<string>`(SELECT max(o.due_date) FROM bill_occurrences o WHERE o.bill_id = ${bills.id})`.as("latest"),
+          })
+          .from(bills)
+          .leftJoin(categories, eq(categories.id, bills.categoryId))
+          .where(and(eq(bills.userId, userId), isLive)),
+        openBills(userId),
+      ]);
+      return rows
+        .map(({ total, last, latest, ...bill }) => {
+          const mine = open.filter((o) => o.billId === bill.id);
+          const first = mine[0];
+          // จ่ายล่วงหน้าหมดแล้ว งวดถัดไปคือเดือนหลังงวดล่าสุด
+          const upcoming = first ? installmentNo(total ?? 0, last ?? "0000-01", first.dueDate) : installmentNo(total ?? 0, last ?? "0000-01", latest) + 1;
+          return {
+            ...bill,
+            next: first ? { occurrenceId: first.occurrenceId, dueDate: first.dueDate } : null,
+            overdue: mine.filter((o) => o.dueDate < today).length,
+            installments: total && last ? { next: upcoming, total } : null,
+          };
+        })
+        .sort((a, b) => (a.next?.dueDate ?? "9").localeCompare(b.next?.dueDate ?? "9") || a.name.localeCompare(b.name, "th"));
+    },
+
+    /** เปลี่ยนวันครบกำหนดมีผลกับเดือนนี้และเดือนหน้าที่ยังไม่จ่าย งวดค้างของเดือนก่อน ๆ และงวดที่จ่ายแล้วคงเดิม */
+    async updateBill(userId: string, id: string, input: BillInput, today: string): Promise<"ok" | "not-found" | "taken" | "past"> {
+      const own = and(eq(bills.id, id), eq(bills.userId, userId));
+      const [bill] = await db.select().from(bills).where(and(own, isLive));
+      if (!bill) return "not-found";
+      if (await nameTaken(userId, input.name, id)) return "taken";
+      const fields = { name: input.name, amountSatang: input.amountSatang, categoryId: input.categoryId };
+
+      if (bill.repeat === "once") {
+        if (input.dueDate !== bill.firstDueDate && input.dueDate < today) return "past";
+        await db.batch([
+          db.update(bills).set({ ...fields, firstDueDate: input.dueDate, dueDay: Number(input.dueDate.slice(8)) }).where(own),
+          db
+            .update(billOccurrences)
+            .set({ dueDate: input.dueDate })
+            .where(and(eq(billOccurrences.billId, id), eq(billOccurrences.status, "open"))),
+        ]);
+        return "ok";
+      }
+      const [thisMonth, nextMonth] = monthlyDueDates(today, input.dueDay);
+      const monthOf = (date: string) => date.slice(0, 7);
+      const all = await db.select().from(billOccurrences).where(eq(billOccurrences.billId, id)).orderBy(asc(billOccurrences.dueDate));
+      const inMonth = (date: string) => all.find((o) => monthOf(o.dueDate) === monthOf(date));
+      // เดือนนี้: มีงวดอยู่แล้วให้เลื่อนวัน ยังไม่มีให้สร้างเฉพาะเมื่อวันยังไม่ผ่าน ส่วนงวดที่จ่ายแล้วไม่แตะ
+      const candidates = [thisMonth, nextMonth].filter((date) => {
+        const existing = inMonth(date);
+        return existing ? existing.status === "open" : date === nextMonth || date >= today;
+      });
+
+      // งวดเก่าที่สุดที่ยังไม่จ่าย คืองวดที่ผู้ใช้ระบุเลขมา
+      const oldest = all.find((o) => o.status === "open" && monthOf(o.dueDate) < monthOf(thisMonth))?.dueDate ?? candidates[0];
+      const afterAll = dateInMonth(Number(nextMonth.slice(0, 4)), Number(nextMonth.slice(5, 7)) + 1, input.dueDay);
+      const last = input.installments
+        ? lastMonth(monthOf(oldest ?? afterAll), input.installments.next, input.installments.total)
+        : null;
+      const dates = candidates.filter((date) => withinLast(date, last));
+      const extra = all.filter((o) => o.status === "open" && !withinLast(o.dueDate, last)).map((o) => o.id);
+
+      await db.batch([
+        db
+          .update(bills)
+          .set({
+            ...fields,
+            dueDay: input.dueDay,
+            // กัน cron สร้างงวดของเดือนที่จ่ายไปแล้วซ้ำด้วยวันใหม่
+            firstDueDate: dates[0] ?? afterAll,
+            installmentsTotal: input.installments?.total ?? null,
+            lastMonth: last,
+          })
+          .where(own),
+        ...dates.map((dueDate) => {
+          const existing = inMonth(dueDate);
+          return existing
+            ? db.update(billOccurrences).set({ dueDate }).where(eq(billOccurrences.id, existing.id))
+            : db.insert(billOccurrences).values({ id: crypto.randomUUID(), billId: id, dueDate });
+        }),
+        ...extra.map((occurrenceId) => db.delete(billOccurrences).where(eq(billOccurrences.id, occurrenceId))),
+      ]);
+      return "ok";
+    },
+
+    async deleteBillById(userId: string, id: string): Promise<boolean> {
+      const rows = await db.delete(bills).where(and(eq(bills.id, id), eq(bills.userId, userId))).returning({ id: bills.id });
+      return rows.length > 0;
     },
 
     async deleteBill(userId: string, name: string): Promise<boolean> {
@@ -127,7 +248,7 @@ export function createBillRepo(d1: D1Database) {
       occurredOn: string;
       eventId: string;
       now: string;
-    }): Promise<TxView | "not-found" | "already-paid" | { needsAmount: string }> {
+    }): Promise<{ tx: TxView; finished: number | null } | "not-found" | "already-paid" | { needsAmount: string }> {
       const find = async () => {
         const [row] = await db
           .select({ ...dueColumns, status: billOccurrences.status, categoryId: bills.categoryId })
@@ -151,7 +272,7 @@ export function createBillRepo(d1: D1Database) {
             type: "expense",
             amountSatang,
             categoryId: bill.categoryId,
-            note: bill.name,
+            note: billTitle(toDue(bill)),
             occurredOn: input.occurredOn,
             billOccurrenceId: bill.occurrenceId,
             webhookEventId: input.eventId,
@@ -167,7 +288,10 @@ export function createBillRepo(d1: D1Database) {
         if ((await find())?.status === "paid") return "already-paid";
         throw error;
       }
-      return (await transactionBy(input.userId, eq(transactions.id, id)))!;
+      const tx = (await transactionBy(input.userId, eq(transactions.id, id)))!;
+      if (!bill.total) return { tx, finished: null };
+      const [live] = await db.select({ id: bills.id }).from(bills).where(and(eq(bills.id, bill.billId), isLive));
+      return { tx, finished: live ? null : bill.total };
     },
 
     async setBudget(userId: string, categoryId: string, amountSatang: number) {
@@ -222,19 +346,20 @@ export function createBillRepo(d1: D1Database) {
     async createUpcomingOccurrences(today: string) {
       const [nextMonth] = monthRange(monthlyDueDates(today, 1)[1]);
       const missing = await db
-        .select({ id: bills.id, dueDay: bills.dueDay, firstDueDate: bills.firstDueDate })
+        .select({ id: bills.id, dueDay: bills.dueDay, firstDueDate: bills.firstDueDate, last: bills.lastMonth })
         .from(bills)
         .where(
           and(
             eq(bills.repeat, "monthly"),
             eq(bills.isActive, true),
+            sql`(${bills.lastMonth} IS NULL OR ${bills.lastMonth} >= ${today.slice(0, 7)})`,
             sql`NOT EXISTS (SELECT 1 FROM bill_occurrences o WHERE o.bill_id = ${bills.id} AND o.due_date >= ${nextMonth})`,
           ),
         )
         .limit(200);
       const rows = missing.flatMap((bill) =>
         monthlyDueDates(today, bill.dueDay)
-          .filter((dueDate) => dueDate >= bill.firstDueDate)
+          .filter((dueDate) => dueDate >= bill.firstDueDate && withinLast(dueDate, bill.last))
           .map((dueDate) => ({ id: crypto.randomUUID(), billId: bill.id, dueDate })),
       );
       // D1 รับ parameter ได้ 100 ตัวต่อ query
@@ -281,13 +406,14 @@ export function createBillRepo(d1: D1Database) {
       }));
     },
 
-    billsToRemind(userId: string, today: string): Promise<DueBill[]> {
-      return db
+    async billsToRemind(userId: string, today: string): Promise<DueBill[]> {
+      const rows = await db
         .select(dueColumns)
         .from(billOccurrences)
         .innerJoin(bills, eq(bills.id, billOccurrences.billId))
         .where(and(eq(bills.userId, userId), remindsOn(today)))
         .orderBy(asc(billOccurrences.dueDate), asc(bills.name));
+      return rows.map(toDue);
     },
 
     /** จองสิทธิ์ส่งของวันนี้ คืน retry key เดิมถ้าเคยจองแล้ว */

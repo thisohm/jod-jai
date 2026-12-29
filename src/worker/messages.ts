@@ -1,16 +1,18 @@
-import type { BudgetView, DueBill } from "./bill-repo";
+import { categoryColor } from "../shared/colors";
+import { formatBaht } from "../shared/money";
+import { billTitle, type BudgetView, type DueBill } from "./bill-repo";
 import { daysBetween, formatDate, formatMonth } from "./date";
 import {
   bar,
   type Bubble,
   box,
   type Component,
-  categoryColor,
   chip,
   color,
   flex,
   footer,
   header,
+  openAction,
   pill,
   sayAction,
   separator,
@@ -20,10 +22,8 @@ import {
 import type { LineMessage } from "./line";
 import type { Summary, TxView } from "./repo";
 
-export function formatBaht(satang: number): string {
-  const digits = satang % 100 === 0 ? 0 : 2;
-  return (satang / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-}
+/** สร้างลิงก์ไปหน้าเว็บใน LINE เป็น undefined เมื่อยังไม่ได้ตั้งค่า LIFF */
+export type WebLink = (query: string) => string;
 
 export const text = (value: string): LineMessage => ({ type: "text", text: value });
 
@@ -72,6 +72,7 @@ export const HELP: LineMessage = flex("วิธีใช้จดจ่าย: 
       "บิลที่ต้องจ่าย",
       [
         ["เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5", "บิลรายเดือน"],
+        ["เพิ่มบิล ผ่อนมือถือ 1500 ทุกวันที่ 5 10 งวด", "ผ่อนจนครบแล้วหยุดเตือน"],
         ["เพิ่มบิล ประกันรถ 8000 15/3", "บิลครั้งเดียว"],
         ["เพิ่มบิล ค่าไฟ ทุกวันที่ 20", "ยอดไม่คงที่ ใส่ตอนจ่าย"],
       ],
@@ -147,7 +148,8 @@ export function budgetSetMessage(budget: BudgetView): LineMessage {
 
 // ---- รายการ ----
 
-export function savedMessage(tx: TxView, budget?: BudgetView, hints: string[] = []): LineMessage {
+export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?: string[]; web?: WebLink } = {}): LineMessage {
+  const { budget, hints = [], web } = options;
   const income = tx.type === "income";
   const amount = `${income ? "+" : "-"}${formatBaht(tx.amountSatang)}`;
   const title = tx.note ?? typeLabel(tx);
@@ -200,6 +202,7 @@ export function savedMessage(tx: TxView, budget?: BudgetView, hints: string[] = 
     ),
     footer: footer(
       chip("ลบ", { type: "postback", label: "ลบ", data: `action=delete&id=${tx.id}`, displayText: "ลบรายการนี้" }),
+      ...(web ? [chip("แก้ไข", openAction("แก้ไข", web(`tx=${tx.id}`)))] : []),
       chip("จดต่อ", typeAction("จดต่อ"), true),
     ),
   });
@@ -236,11 +239,16 @@ export function deletedMessage(tx: TxView): LineMessage {
 
 const MAX_CATEGORY_ROWS = 8;
 
-export function summaryMessage(summary: Summary, period: "day" | "month", today: string): LineMessage {
+export function summaryMessage(summary: Summary, period: "day" | "month", today: string, web?: WebLink): LineMessage {
   const isDay = period === "day";
   const title = isDay ? formatDate(today) : formatMonth(today);
   const other = isDay ? sayAction("ดูทั้งเดือน", "สรุป") : sayAction("ดูวันนี้", "สรุปวันนี้");
-  const chips = [chip(other.label!, other), chip("จดเพิ่ม", typeAction("จดเพิ่ม"), true)];
+  const chips = [
+    chip(other.label!, other),
+    web
+      ? chip("ปฏิทิน", openAction("ปฏิทิน", web(`view=calendar&month=${today.slice(0, 7)}`)), true)
+      : chip("จดเพิ่ม", typeAction("จดเพิ่ม"), true),
+  ];
   if (summary.income === 0 && summary.expense === 0) {
     return emptyMessage(isDay ? "สรุปวันนี้" : "สรุปเดือนนี้", title, "ยังไม่มีรายการ พิมพ์ เช่น กาแฟ 65", chips);
   }
@@ -318,7 +326,7 @@ function billRow(bill: DueBill, today: string): Component {
   const state = dueState(bill.dueDate, today);
   return box("vertical", [
     box("horizontal", [
-      t(bill.name, { weight: "bold", wrap: true, flex: 3 }),
+      t(billTitle(bill), { weight: "bold", wrap: true, flex: 3 }),
       t(billAmount(bill), { weight: "bold", align: "end", flex: 3, adjustMode: "shrink-to-fit" }),
     ]),
     box(
@@ -344,7 +352,7 @@ function billRow(bill: DueBill, today: string): Component {
 }
 
 /** รายการบิลพร้อมปุ่ม จ่ายแล้ว ใช้ทั้งคำสั่ง บิล และข้อความเตือน */
-export function billListMessage(eyebrow: string, bills: DueBill[], today: string, note?: string): LineMessage {
+export function billListMessage(eyebrow: string, bills: DueBill[], today: string, note?: string, web?: WebLink): LineMessage {
   const shown = bills.slice(0, MAX_BILL_ROWS);
   const fixed = bills.reduce((sum, b) => sum + (b.amountSatang ?? 0), 0);
   const variable = bills.filter((b) => b.amountSatang === null).length;
@@ -354,7 +362,7 @@ export function billListMessage(eyebrow: string, bills: DueBill[], today: string
     ...(variable > 0 ? [`ยอดไม่คงที่ ${variable} บิล`] : []),
   ].join(" · ");
   const notes = [...(bills.length > shown.length ? [`และอีก ${bills.length - shown.length} บิล`] : []), ...(note ? [note] : [])];
-  return flex(`${eyebrow}: ${shown.map((b) => `${b.name} ${billAmount(b)}`).join(", ")}`, {
+  return flex(`${eyebrow}: ${shown.map((b) => `${billTitle(b)} ${billAmount(b)}`).join(", ")}`, {
     type: "bubble",
     header: header(eyebrow, title, count ? [t(count, { size: "sm", color: color.inkSoft })] : []),
     body: box(
@@ -365,6 +373,7 @@ export function billListMessage(eyebrow: string, bills: DueBill[], today: string
       ],
       { ...BODY, spacing: "lg" },
     ),
+    ...(web ? { footer: footer(chip("แก้ไขบิล", openAction("แก้ไขบิล", web("view=bills")))) } : {}),
   });
 }
 
