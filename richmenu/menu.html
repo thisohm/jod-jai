@@ -11,11 +11,11 @@
 * { box-sizing: border-box; margin: 0 }
 body { width: 2500px; height: 1240px; position: relative; overflow: hidden; background: #16224A; font-family: Anuphan, sans-serif; color: #fff }
 .tile { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center }
-.write { left: 0; top: 0; width: 1000px; height: 1240px; background: #FFC53D; color: #16224A }
-.write svg { width: 640px; height: 620px; margin-bottom: 26px }
-.write b { font-size: 168px; font-weight: 700; line-height: 1.3 }
-.write span { font-size: 80px; font-weight: 600; color: #6A4B00 }
-.small { width: 750px; height: 620px }
+.write { left: 0; top: 0; width: 834px; height: 620px; background: #FFC53D; color: #16224A }
+.write svg { width: 300px; height: 290px; margin-bottom: 4px }
+.write b { font-size: 124px; font-weight: 700; line-height: 1.3 }
+.write span { font-size: 66px; font-weight: 600; color: #6A4B00; margin-top: 6px }
+.small { width: 833px; height: 620px }
 .small svg { width: 220px; height: 220px; margin-bottom: 14px }
 .small b { font-size: 112px; font-weight: 700; line-height: 1.3 }
 .small span { font-size: 66px; font-weight: 600; color: #A9B4D6; margin-top: 14px }
@@ -46,23 +46,28 @@ body { width: 2500px; height: 1240px; position: relative; overflow: hidden; back
   <b>จดรายการ</b><span>เช่น กาแฟ 65</span>
 </div>
 
-<div class="tile small" style="left:1000px;top:0">
+<div class="tile small" style="left:834px;top:0">
   <svg viewBox="0 0 120 120"><rect x="10" y="62" width="24" height="46" rx="6" fill="#5FD3A6"/><rect x="48" y="36" width="24" height="72" rx="6" fill="#FFC53D"/><rect x="86" y="12" width="24" height="96" rx="6" fill="#FF8A80"/></svg>
   <b>สรุป</b><span>ยอดเดือนนี้</span>
 </div>
-<div class="tile small" style="left:1750px;top:0">
+<div class="tile small" style="left:1667px;top:0">
   <svg viewBox="0 0 120 120"><path d="M22 8H98V112L85.300 102L72.700 112L60 102L47.300 112L34.700 102L22 112Z" fill="#fff"/><g stroke-linecap="round" stroke-width="8"><path d="M40 34H64" stroke="#16224A"/><path d="M40 54H80" stroke="#A9B4D6"/></g><path d="M42 77L53 87L78 66" stroke="#0E7A56" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
   <b>บิล</b><span>ที่ยังไม่จ่าย</span>
 </div>
-<div class="tile small" style="left:1000px;top:620px">
+<div class="tile small" style="left:0;top:620px">
   <svg viewBox="0 0 120 120" fill="none"><circle cx="60" cy="60" r="44" stroke="#34426F" stroke-width="20"/><circle cx="60" cy="60" r="44" stroke="#FFC53D" stroke-width="20" stroke-linecap="round" stroke-dasharray="180 277" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="13" fill="#fff"/></svg>
-  <b>งบ</b><span>เหลือเท่าไร</span>
+  <b>งบ</b><span>แยกตามหมวด</span>
 </div>
-<div class="tile small" style="left:1750px;top:620px">
+<div class="tile small" style="left:834px;top:620px">
   <svg viewBox="0 0 120 120"><path d="M60 10C38 10 27 27 27 46V70L16 88H104L93 70V46C93 27 82 10 60 10Z" fill="#fff"/><path d="M46 96a14 14 0 0 0 28 0Z" fill="#A9B4D6"/><circle cx="90" cy="26" r="19" fill="#FF8A80" stroke="#16224A" stroke-width="7"/></svg>
   <b>ตั้งเตือน</b><span>ตั้งเวลาได้</span>
 </div>
-<div class="rule" style="left:1748px;top:70px;width:4px;height:1100px"></div>
-<div class="rule" style="left:1070px;top:618px;width:1360px;height:4px"></div>
+<div class="tile small" style="left:1667px;top:620px">
+  <svg viewBox="0 0 120 120" fill="none"><path d="M60 28C48 17 30 14 10 16V96C30 94 48 97 60 108Z" fill="#fff"/><path d="M60 28C72 17 90 14 110 16V96C90 94 72 97 60 108Z" fill="#A9B4D6"/><path d="M24 38C33 38 40 40 47 44M24 58C33 58 40 60 47 64" stroke="#16224A" stroke-width="7" stroke-linecap="round"/><path d="M75 47a11 11 0 1 1 16 9c-4 2-5 4-5 8" stroke="#16224A" stroke-width="8" stroke-linecap="round"/><circle cx="86" cy="79" r="5.500" fill="#16224A"/></svg>
+  <b>วิธีใช้</b><span>ดูคำสั่งทั้งหมด</span>
+</div>
+<div class="rule" style="left:1665px;top:70px;width:4px;height:1100px"></div>
+<div class="rule" style="left:832px;top:690px;width:4px;height:480px"></div>
+<div class="rule" style="left:904px;top:618px;width:1526px;height:4px"></div>
 </body>
 </html>

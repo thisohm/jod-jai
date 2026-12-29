@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { TxType } from "./parser";
 import { billOccurrences, categories, processedEvents, transactions, users } from "./schema";
@@ -26,6 +26,10 @@ export const txColumns = {
   occurredOn: transactions.occurredOn,
   category: categories.name,
 };
+
+/** รายการที่ id ขึ้นต้นด้วย "<eventId>#" ($ คือตัวอักษรถัดจาก # ใช้เป็นขอบบน) */
+const batchOf = (eventId: string) =>
+  and(gte(transactions.webhookEventId, `${eventId}#`), lt(transactions.webhookEventId, `${eventId}$`));
 
 /** ลบรายการที่มาจากการจ่ายบิล ต้องเปิดงวดนั้นกลับมาด้วย ต้องอยู่ก่อนคำสั่ง delete ใน batch */
 const reopenOccurrence = (db: ReturnType<typeof drizzle>, userId: string, txId: string) =>
@@ -74,6 +78,27 @@ export function createRepo(d1: D1Database) {
         .where(and(eq(transactions.webhookEventId, tx.webhookEventId), eq(transactions.userId, tx.userId)));
       if (!row) throw new Error("transaction missing after insert");
       return row;
+    },
+
+    /** หลายรายการจากข้อความเดียว แต่ละรายการใช้ event id ต่อท้ายด้วยลำดับ จึงส่งซ้ำแล้วไม่เพิ่ม */
+    async addTransactions(txs: (typeof transactions.$inferInsert & { webhookEventId: string })[], eventId: string): Promise<TxView[]> {
+      const [first, ...rest] = txs.map((tx) => db.insert(transactions).values(tx).onConflictDoNothing({ target: transactions.webhookEventId }));
+      await db.batch([first!, ...rest]);
+      const rows = await db
+        .select({ ...txColumns, event: transactions.webhookEventId })
+        .from(transactions)
+        .leftJoin(categories, eq(categories.id, transactions.categoryId))
+        .where(and(eq(transactions.userId, txs[0]!.userId), batchOf(eventId)));
+      const order = new Map(txs.map((tx, i) => [tx.webhookEventId, i]));
+      return rows.sort((a, b) => order.get(a.event!)! - order.get(b.event!)!).map(({ event, ...tx }) => tx);
+    },
+
+    async deleteBatch(userId: string, eventId: string): Promise<number> {
+      const rows = await db
+        .delete(transactions)
+        .where(and(eq(transactions.userId, userId), batchOf(eventId)))
+        .returning({ id: transactions.id });
+      return rows.length;
     },
 
     async deleteTransaction(userId: string, id: string): Promise<boolean> {

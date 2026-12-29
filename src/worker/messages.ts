@@ -27,7 +27,7 @@ export type WebLink = (query: string) => string;
 
 export const text = (value: string): LineMessage => ({ type: "text", text: value });
 
-const BODY = { paddingAll: "18px" } as const;
+export const BODY = { paddingAll: "18px" } as const;
 const typeLabel = (tx: TxView) => (tx.type === "income" ? "รายรับ" : "รายจ่าย");
 
 // ---- วิธีใช้ ----
@@ -58,35 +58,51 @@ export const HELP: LineMessage = flex("วิธีใช้จดจ่าย: 
   type: "carousel",
   contents: [
     helpBubble(
-      "1 จาก 3",
+      "1 จาก 4",
       "จดรายการ",
       [
         ["กาแฟ 65", "รายจ่าย ระบบเลือกหมวดให้"],
         ["+30000 เงินเดือน", "ใส่ + นำหน้าเป็นรายรับ"],
+        ["กาแฟ 65, ข้าว 50, BTS 44", "หลายรายการในข้อความเดียว ขึ้นบรรทัดใหม่ก็ได้"],
         ["ค่าไฟ 1,200.50 เมื่อวาน", "ลงวันที่ย้อนหลัง"],
+        ["ลบล่าสุด", "จดผิด ลบรายการล่าสุดได้"],
       ],
-      [chip("จดเลย", typeAction("จดเลย"), true), chip("ดูสรุป", sayAction("ดูสรุป", "สรุป"))],
+      [chip("จดเลย", typeAction("จดเลย"), true)],
     ),
     helpBubble(
-      "2 จาก 3",
-      "บิลที่ต้องจ่าย",
+      "2 จาก 4",
+      "ดูยอดและงบ",
       [
-        ["เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5", "บิลรายเดือน"],
+        ["สรุป", "สรุปวันนี้ และ สรุปเดือนก่อน ก็ได้"],
+        ["เหลือ", "ใช้ได้วันละเท่าไรจนถึงสิ้นเดือน"],
+        ["เทียบเดือน", "เดือนก่อนจ่ายหมวดไหนเพิ่มหรือลด"],
+        ["งบ อาหาร 5000", "ตั้งงบต่อเดือนของหมวด"],
+      ],
+      [chip("ดูสรุป", sayAction("ดูสรุป", "สรุป"), true), chip("ตั้งงบ", typeAction("ตั้งงบ", "งบ "))],
+    ),
+    helpBubble(
+      "3 จาก 4",
+      "บิลและรายรับประจำ",
+      [
+        ["เพิ่มบิล ค่าเน็ต 599 ทุกวันที่ 5", "เตือนก่อนครบกำหนด 3 วัน"],
         ["เพิ่มบิล ผ่อนมือถือ 1500 ทุกวันที่ 5 10 งวด", "ผ่อนจนครบแล้วหยุดเตือน"],
         ["เพิ่มบิล ประกันรถ 8000 15/3", "บิลครั้งเดียว"],
-        ["เพิ่มบิล ค่าไฟ ทุกวันที่ 20", "ยอดไม่คงที่ ใส่ตอนจ่าย"],
+        ["รายรับประจำ เงินเดือน 30000 ทุกวันที่ 25", "ลงรายรับให้เองทุกเดือน"],
+        ["เวลาเตือน 20:00", "เปลี่ยนเวลาเตือน"],
       ],
       [chip("เพิ่มบิล", typeAction("เพิ่มบิล", "เพิ่มบิล "), true), chip("ดูบิล", sayAction("ดูบิล", "บิล"))],
     ),
     helpBubble(
-      "3 จาก 3",
-      "งบและการเตือน",
+      "4 จาก 4",
+      "ออมและยืมเงิน",
       [
-        ["งบ อาหาร 5000", "ตั้งงบต่อเดือน"],
-        ["เวลาเตือน 20:00", "เปลี่ยนเวลาเตือนบิล"],
-        ["ลบล่าสุด", "จดผิด ลบรายการล่าสุดได้"],
+        ["เป้า เที่ยวญี่ปุ่น 20000 6 เดือน", "ตั้งเป้าออม"],
+        ["ออม เที่ยวญี่ปุ่น 1000", "เก็บเงินเข้าเป้า"],
+        ["บอยยืม 500 15/1", "จดคนติดเรา และเตือนวันที่ 15/1"],
+        ["ยืมแม่ 1000", "จดที่เราติดคนอื่น"],
+        ["บอยคืน 200", "คืนบางส่วน ไม่ใส่ยอดคือคืนครบ"],
       ],
-      [chip("ตั้งงบ", typeAction("ตั้งงบ", "งบ "), true), chip("ตั้งเตือน", sayAction("ตั้งเตือน", "เตือน"))],
+      [chip("ตั้งเป้า", typeAction("ตั้งเป้า", "เป้า "), true), chip("ดูยอดยืม", sayAction("ดูยอดยืม", "ยืม"))],
     ),
   ],
 });
@@ -148,8 +164,8 @@ export function budgetSetMessage(budget: BudgetView): LineMessage {
 
 // ---- รายการ ----
 
-export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?: string[]; web?: WebLink } = {}): LineMessage {
-  const { budget, hints = [], web } = options;
+export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?: string[]; web?: WebLink; allowance?: string } = {}): LineMessage {
+  const { budget, hints = [], web, allowance } = options;
   const income = tx.type === "income";
   const amount = `${income ? "+" : "-"}${formatBaht(tx.amountSatang)}`;
   const title = tx.note ?? typeLabel(tx);
@@ -189,6 +205,7 @@ export function savedMessage(tx: TxView, options: { budget?: BudgetView; hints?:
           { alignItems: "center", spacing: "md", margin: "sm" },
         ),
         ...(budget ? [separator(), box("vertical", [budgetMeter(budget, `งบ${budget.category}`)], { margin: "lg" })] : []),
+        ...(allowance ? [separator(), t(allowance, { size: "sm", weight: "bold", wrap: true, margin: "lg" })] : []),
         ...hints.map((hint) =>
           box("vertical", [t(hint, { size: "xs", color: color.warn, wrap: true })], {
             backgroundColor: color.warnSoft,
@@ -239,7 +256,7 @@ export function deletedMessage(tx: TxView): LineMessage {
 
 const MAX_CATEGORY_ROWS = 8;
 
-export function summaryMessage(summary: Summary, period: "day" | "month", today: string, web?: WebLink): LineMessage {
+export function summaryMessage(summary: Summary, period: "day" | "month", today: string, web?: WebLink, allowance?: string): LineMessage {
   const isDay = period === "day";
   const title = isDay ? formatDate(today) : formatMonth(today);
   const other = isDay ? sayAction("ดูทั้งเดือน", "สรุป") : sayAction("ดูวันนี้", "สรุปวันนี้");
@@ -300,6 +317,7 @@ export function summaryMessage(summary: Summary, period: "day" | "month", today:
           ...(summary.expenseByCategory.length > shown.length
             ? [t(`และอีก ${summary.expenseByCategory.length - shown.length} หมวด`, { size: "xs", color: color.muted })]
             : []),
+          ...(allowance ? [separator(), t(allowance, { size: "sm", weight: "bold", wrap: true })] : []),
         ],
         { ...BODY, spacing: "lg" },
       ),
@@ -382,13 +400,10 @@ export const noBillsMessage = (): LineMessage =>
     chip("เพิ่มบิล", typeAction("เพิ่มบิล", "เพิ่มบิล "), true),
   ]);
 
-export function reminderMessage(bills: DueBill[], today: string): LineMessage {
-  return bills.length > 0
-    ? billListMessage("เตือนจ่ายบิล", bills, today)
-    : emptyMessage("เตือนให้จด", "วันนี้ใช้อะไรไปบ้าง", "24 ชั่วโมงที่ผ่านมายังไม่มีรายการ พิมพ์ เช่น กาแฟ 65", [
-        chip("จดเลย", typeAction("จดเลย"), true),
-      ]);
-}
+export const logNudgeMessage = (): LineMessage =>
+  emptyMessage("เตือนให้จด", "วันนี้ใช้อะไรไปบ้าง", "24 ชั่วโมงที่ผ่านมายังไม่มีรายการ พิมพ์ เช่น กาแฟ 65", [
+    chip("จดเลย", typeAction("จดเลย"), true),
+  ]);
 
 // ---- ตั้งค่า ----
 
@@ -435,7 +450,7 @@ export function settingsMessage(settings: { remindTime: string; remindDaily: boo
   });
 }
 
-function emptyMessage(eyebrow: string, title: string, detail: string, chips: Component[]): LineMessage {
+export function emptyMessage(eyebrow: string, title: string, detail: string, chips: Component[]): LineMessage {
   return flex(`${eyebrow}: ${title}`, {
     type: "bubble",
     size: "kilo",

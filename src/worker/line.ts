@@ -12,6 +12,7 @@ export interface LineEvent {
 }
 
 export type LineMessage = messagingApi.TextMessage | messagingApi.FlexMessage;
+export type QuickReply = messagingApi.QuickReply;
 
 export async function verifySignature(body: ArrayBuffer, signature: string | undefined, secret: string) {
   if (!signature || !secret) return false;

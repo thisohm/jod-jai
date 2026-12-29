@@ -16,11 +16,12 @@ const menu = {
   name: NAME,
   chatBarText: "เมนูจดจ่าย",
   areas: [
-    area(0, 0, 1000, 1240, { type: "postback", label: "จดรายการ", data: "action=type", inputOption: "openKeyboard" }),
-    area(1000, 0, 750, 620, say("สรุป")),
-    area(1750, 0, 750, 620, say("บิล")),
-    area(1000, 620, 750, 620, say("งบ")),
-    area(1750, 620, 750, 620, say("เตือน")),
+    area(0, 0, 834, 620, { type: "postback", label: "จดรายการ", data: "action=type", inputOption: "openKeyboard" }),
+    area(834, 0, 833, 620, say("สรุป")),
+    area(1667, 0, 833, 620, say("บิล")),
+    area(0, 620, 834, 620, say("งบ")),
+    area(834, 620, 833, 620, say("เตือน")),
+    area(1667, 620, 833, 620, say("วิธีใช้")),
   ],
 };
 

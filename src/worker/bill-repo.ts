@@ -28,6 +28,7 @@ export interface ReminderTarget {
   lineUserId: string;
   dueToday: boolean;
   hasBills: boolean;
+  hasLoans: boolean;
 }
 
 const dueColumns = {
@@ -381,28 +382,33 @@ export function createBillRepo(d1: D1Database) {
                o.due_date IN (?1, date(?1, '-1 day'))
                OR o.due_date = date(?1, '+' || b.remind_before || ' days'))
              GROUP BY b.user_id
+           ), owed AS (
+             SELECT DISTINCT l.user_id FROM loans l
+             WHERE l.remind_on = ?1 AND (SELECT sum(amount_satang) FROM loan_entries WHERE loan_id = l.id) > 0
            )
-           SELECT u.id, u.line_user_id, due.due_today
-           FROM users u LEFT JOIN due ON due.user_id = u.id
+           SELECT u.id, u.line_user_id, due.due_today, owed.user_id IS NOT NULL AS has_loans
+           FROM users u LEFT JOIN due ON due.user_id = u.id LEFT JOIN owed ON owed.user_id = u.id
            WHERE u.is_following = 1 AND u.remind_time <= ?2
              AND NOT EXISTS (
                SELECT 1 FROM reminder_sends r
                WHERE r.user_id = u.id AND r.send_date = ?1 AND r.status <> 'pending')
-             AND (due.user_id IS NOT NULL OR (u.remind_daily = 1 AND NOT EXISTS (
+             AND (due.user_id IS NOT NULL OR owed.user_id IS NOT NULL OR (u.remind_daily = 1 AND NOT EXISTS (
                -- นับ 24 ชั่วโมงย้อนจากเวลาเตือนของวันนี้ (-7 ชั่วโมงเป็น UTC) ไม่ใช่จากตอนที่ cron รัน
                SELECT 1 FROM transactions t
                WHERE t.user_id = u.id
                  AND t.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?1 || ' ' || u.remind_time, '-31 hours'))))
-           ORDER BY coalesce(due.due_today, -1) DESC
+           ORDER BY max(coalesce(due.due_today, -1), CASE WHEN owed.user_id IS NULL THEN -1 ELSE 1 END) DESC
            LIMIT ?3`,
         )
         .bind(today, time, limit)
-        .all<{ id: string; line_user_id: string; due_today: number | null }>();
+        .all<{ id: string; line_user_id: string; due_today: number | null; has_loans: number }>();
       return results.map((r) => ({
         userId: r.id,
         lineUserId: r.line_user_id,
-        dueToday: r.due_today === 1,
+        // วันทวงเงินเตือนครั้งเดียว จึงสำคัญเท่าบิลที่ครบวันนี้
+        dueToday: r.due_today === 1 || r.has_loans === 1,
         hasBills: r.due_today !== null,
+        hasLoans: r.has_loans === 1,
       }));
     },
 
@@ -436,8 +442,8 @@ export function createBillRepo(d1: D1Database) {
         .where(and(eq(reminderSends.userId, userId), eq(reminderSends.sendDate, today)));
     },
 
-    /** บิลที่ push ไม่ได้วันนี้ คืนให้แนบกับข้อความตอบกลับได้ครั้งเดียว */
-    async takeMissedReminder(userId: string, today: string, now: string): Promise<DueBill[]> {
+    /** true ครั้งเดียว เมื่อวันนี้ push ไม่ได้และต้องแนบคำเตือนกับข้อความตอบกลับแทน */
+    async takeMissedReminder(userId: string, today: string, now: string): Promise<boolean> {
       const rows = await db
         .update(reminderSends)
         .set({ status: "sent", sentAt: now })
@@ -449,7 +455,7 @@ export function createBillRepo(d1: D1Database) {
           ),
         )
         .returning({ userId: reminderSends.userId });
-      return rows.length > 0 ? this.billsToRemind(userId, today) : [];
+      return rows.length > 0;
     },
   };
 }

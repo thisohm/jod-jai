@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { formatBaht } from "../../shared/money";
 import { formatMonth } from "../../worker/date";
+import type { AllowanceDto } from "../../shared/api-types";
 import { setMonth, shiftMonth, store, today } from "../store";
+
+const allowanceLine = (a: AllowanceDto) =>
+  a.remaining < 0
+    ? `ขาดอีก ${formatBaht(-a.remaining)} บาท เมื่อรวมบิลที่ยังไม่จ่าย`
+    : `ใช้ได้วันละ ${formatBaht(a.perDay)} บาท อีก ${a.daysLeft} วัน`;
 </script>
 
 <template>
@@ -21,6 +27,9 @@ import { setMonth, shiftMonth, store, today } from "../store";
       <div><dt>จ่าย</dt><dd>{{ store.data ? formatBaht(store.data.expense) : "…" }}</dd></div>
       <div class="left"><dt>คงเหลือ</dt><dd>{{ store.data ? formatBaht(store.data.income - store.data.expense) : "…" }}</dd></div>
     </dl>
+    <p v-if="store.data?.allowance" class="daily" :class="{ short: store.data.allowance.remaining < 0 }">
+      {{ allowanceLine(store.data.allowance) }}
+    </p>
   </header>
 </template>
 
@@ -31,9 +40,11 @@ header { background: var(--ink); color: #fff; padding: 10px 14px 16px; }
 h1 { font-size: 20px; font-weight: 700; min-width: 104px; text-align: center; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .month .now { width: auto; margin-left: auto; padding: 0 12px; color: var(--marigold); font-weight: 600; }
-dl { display: grid; grid-template-columns: 1fr 1fr 1.15fr; gap: 12px; padding: 6px 10px 0; }
+.daily { margin: 12px 10px 0; padding-top: 10px; border-top: 1px solid #34426f; font-weight: 600; }
+.daily.short { color: #ffb4ae; }
+dl { display: grid; grid-template-columns: 1fr 1fr 1.15fr; gap: 8px; padding: 6px 10px 0; }
 dt { font-size: 13px; color: var(--ink-soft); }
-dd { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+dd { font-size: clamp(14px, 4.5vw, 17px); font-weight: 600; overflow-wrap: anywhere; }
 .left dd { font-weight: 700; color: var(--marigold); }
 :focus-visible { outline-color: var(--marigold); }
 </style>

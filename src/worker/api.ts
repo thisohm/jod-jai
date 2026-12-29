@@ -135,7 +135,7 @@ api.delete("/transactions/:id", async (c) => {
 
 api.get("/months/:month", async (c) => {
   const month = c.req.param("month");
-  return isMonth(month) ? c.json(await c.var.web.month(month)) : c.json({ error: "เดือนไม่ถูกต้อง" }, 400);
+  return isMonth(month) ? c.json(await c.var.web.month(month, bangkokDate(Date.now()))) : c.json({ error: "เดือนไม่ถูกต้อง" }, 400);
 });
 
 api.get("/bills", async (c) => c.json(await createBillRepo(c.env.DB).liveBills(c.var.userId, bangkokDate(Date.now()))));

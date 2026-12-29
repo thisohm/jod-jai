@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  billListMessage, budgetListMessage, budgetSetMessage, deletedMessage, HELP, noBillsMessage, reminderMessage,
+  billListMessage, budgetListMessage, budgetSetMessage, deletedMessage, HELP, logNudgeMessage, noBillsMessage,
   savedMessage, settingsMessage, summaryMessage,
 } from "../src/worker/messages";
+import {
+  allowanceMessage, compareMessage, goalListMessage, incomeListMessage, loanListMessage, savedManyMessage,
+} from "../src/worker/money-messages";
 
 const long = "ชื่อยาวมาก".repeat(20);
 const tx = { id: crypto.randomUUID(), type: "expense" as const, amountSatang: 9_999_999_999, note: long, occurredOn: "2027-01-15", category: null };
@@ -14,7 +17,28 @@ const categories = Array.from({ length: 20 }, (_, i) => ({ name: `หมวด${
 
 const web = (query: string) => `https://liff.line.me/1234567890-abcdefgh?${query}`;
 
+const amount = 9_999_999_999;
+const goals = Array.from({ length: 6 }, (_, i) => ({ id: `${i}`, name: long.slice(0, 40), target: amount, saved: i ? amount : -1, dueDate: i % 2 ? null : "2027-06-15" }));
+const loans = Array.from({ length: 12 }, (_, i) => ({
+  id: crypto.randomUUID(), person: long.slice(0, 40), direction: i % 2 ? ("lent" as const) : ("borrowed" as const), remaining: amount, remindOn: i % 3 ? "2027-01-10" : null,
+}));
+const allowance = { income: amount, expense: 1, saved: 1, lent: -1, bills: 1, variableBills: 2, remaining: amount, daysLeft: 9, perDay: 100 };
+const month = (expense: number) => ({ month: "2027-01-01", summary: { income: 1, expense, expenseByCategory: expense ? categories : [] } });
+
 const messages = {
+  allowance: allowanceMessage(allowance, "2027-01-15"),
+  allowanceShort: allowanceMessage({ ...allowance, remaining: -100, lent: 1 }, "2027-01-15"),
+  allowanceEmpty: allowanceMessage(null, "2027-01-15"),
+  many: savedManyMessage(Array.from({ length: 20 }, () => tx), "e".repeat(40), allowance),
+  compare: compareMessage(month(2000), month(0)),
+  compareEmpty: compareMessage({ ...month(0), summary: { income: 0, expense: 0, expenseByCategory: [] } }, month(1)),
+  incomes: incomeListMessage([{ id: "1", name: long.slice(0, 40), amount, dueDay: 31 }], "หมายเหตุ"),
+  incomesEmpty: incomeListMessage([]),
+  goals: goalListMessage(goals, "2027-01-15"),
+  goalOne: goalListMessage(goals.slice(0, 1), "2027-01-15"),
+  goalsEmpty: goalListMessage([], "2027-01-15"),
+  loans: loanListMessage("ยืมเงิน", loans, "2027-01-15"),
+  loansEmpty: loanListMessage("ยืมเงิน", [], "2027-01-15"),
   HELP,
   saved: savedMessage(tx, { budget, hints: ["ก", "ข"], web }),
   savedNoNote: savedMessage({ ...tx, type: "income", note: null }),
@@ -27,7 +51,7 @@ const messages = {
   budgetSet: budgetSetMessage(budget),
   bills: billListMessage("เตือนจ่ายบิล", bills, "2027-01-12", "หมายเหตุ", web),
   noBills: noBillsMessage(),
-  nudge: reminderMessage([], "2027-01-12"),
+  nudge: logNudgeMessage(),
   settings: settingsMessage({ remindTime: "08:00", remindDaily: true }),
 };
 
@@ -42,6 +66,8 @@ function check(node: any, path: string) {
   if (node.action) {
     expect(node.action.label.length, path).toBeLessThanOrEqual(20);
     expect((node.action.data ?? "").length, path).toBeLessThanOrEqual(300);
+    expect((node.action.uri ?? "").length, path).toBeLessThanOrEqual(1000);
+    expect((node.action.fillInText ?? "").length, path).toBeLessThanOrEqual(300);
     expect((node.action.displayText ?? "").length, path).toBeLessThanOrEqual(300);
   }
   for (const [key, value] of Object.entries(node)) {

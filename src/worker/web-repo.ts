@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import type { CategoryDto, MonthDto, TransactionDto, TransactionInput, TransactionPage, TxType } from "../shared/api-types";
 import { installmentLabel } from "../shared/installments";
 import { dateInMonth } from "./date";
+import { createMoneyRepo } from "./money-repo";
 import { billOccurrences, bills, categories, transactions, users } from "./schema";
 
 const PAGE_SIZE = 100;
@@ -100,7 +101,7 @@ export function createWebRepo(d1: D1Database, userId: string) {
       return (await get(id))!;
     },
 
-    async month(month: string): Promise<MonthDto> {
+    async month(month: string, today: string): Promise<MonthDto> {
       const from = `${month}-01`;
       const to = `${month}-31`;
       const firstTrend = shiftMonth(month, -5);
@@ -153,6 +154,7 @@ export function createWebRepo(d1: D1Database, userId: string) {
         expense: trend.at(-1)!.expense,
         expenseByCategory: categoryTotals("expense"),
         incomeByCategory: categoryTotals("income"),
+        allowance: today.startsWith(month) ? await createMoneyRepo(d1).allowance(userId, today) : null,
         days: [...days.values()],
         trend,
         bills: due.map(({ status, total, last, ...bill }) => ({

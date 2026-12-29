@@ -3,6 +3,7 @@ import api from "./api";
 import { createBillRepo } from "./bill-repo";
 import { handleEvent } from "./handler";
 import { type LineEvent, reply, verifySignature } from "./line";
+import { createMoneyRepo } from "./money-repo";
 import { runReminders } from "./reminders";
 import { createRepo } from "./repo";
 
@@ -21,10 +22,11 @@ app.post("/webhook", async (c) => {
   const { events } = JSON.parse(new TextDecoder().decode(body)) as { events: LineEvent[] };
   const repo = createRepo(c.env.DB);
   const bills = createBillRepo(c.env.DB);
+  const money = createMoneyRepo(c.env.DB);
   const web = c.env.LIFF_ID ? (query: string) => `https://liff.line.me/${c.env.LIFF_ID}?${query}` : undefined;
   for (const event of events) {
     // ถ้าเขียน D1 ไม่สำเร็จจะ throw แล้วตอบ 500 เพื่อให้ LINE ส่งซ้ำ
-    const messages = await handleEvent(event, repo, bills, web);
+    const messages = await handleEvent(event, { repo, bills, money, web });
     if (messages.length > 0 && event.replyToken) {
       c.executionCtx.waitUntil(reply(event.replyToken, messages, c.env.LINE_CHANNEL_ACCESS_TOKEN));
     }
@@ -42,7 +44,7 @@ export default {
   fetch: app.fetch,
   async scheduled(controller, env) {
     try {
-      await runReminders(createBillRepo(env.DB), env.LINE_CHANNEL_ACCESS_TOKEN, controller.scheduledTime);
+      await runReminders(createBillRepo(env.DB), createMoneyRepo(env.DB), env.LINE_CHANNEL_ACCESS_TOKEN, controller.scheduledTime);
     } catch (error) {
       console.error("reminder run failed", error instanceof Error ? error.name : "unknown");
       throw new Error("reminder run failed");

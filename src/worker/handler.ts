@@ -1,9 +1,10 @@
 import { lastMonth } from "../shared/installments";
 import { formatBaht } from "../shared/money";
+import type { AllowanceDto } from "../shared/api-types";
 import type { BillRepo } from "./bill-repo";
 import { guessCategory } from "./categories";
-import { bangkokDate, dateInMonth, monthlyDueDates, resolveDate } from "./date";
-import type { LineEvent, LineMessage } from "./line";
+import { bangkokDate, dateInMonth, formatDate, monthlyDueDates, resolveDate } from "./date";
+import type { LineEvent, LineMessage, QuickReply } from "./line";
 import {
   billListMessage,
   budgetListMessage,
@@ -17,23 +18,40 @@ import {
   text,
   type WebLink,
 } from "./messages";
-import { type ParsedMessage, parseMessage, type Schedule } from "./parser";
+import {
+  allowanceMessage,
+  allowanceText,
+  compareMessage,
+  goalListMessage,
+  incomeListMessage,
+  LOAN_NOTE,
+  loanListMessage,
+  savedManyMessage,
+} from "./money-messages";
+import type { MoneyRepo } from "./money-repo";
+import { type DayMonth, type Entry, type ParsedMessage, parseMessage, type Schedule } from "./parser";
+import { dueMessages } from "./reminders";
 import type { Repo, TxView } from "./repo";
 
-interface Context {
+export interface Services {
   repo: Repo;
   bills: BillRepo;
+  money: MoneyRepo;
+  web?: WebLink;
+}
+
+interface Context extends Services {
   userId: string;
   eventId: string;
   /** เวลาที่ผู้ใช้ส่ง ไม่ใช่เวลาที่ได้รับ เพราะ event อาจถูกส่งซ้ำข้ามวัน */
   timestamp: number;
   now: string;
   today: string;
-  web?: WebLink;
 }
 
 /** ประมวลผล event เดียว คืนข้อความที่จะตอบ หรือ [] ถ้าไม่ต้องตอบ */
-export async function handleEvent(event: LineEvent, repo: Repo, bills: BillRepo, web?: WebLink): Promise<LineMessage[]> {
+export async function handleEvent(event: LineEvent, services: Services): Promise<LineMessage[]> {
+  const { repo, bills, money } = services;
   const lineUserId = event.source?.userId;
   // MVP รองรับแชต 1:1 เท่านั้น
   if (event.mode === "standby" || event.source?.type !== "user" || !lineUserId) return [];
@@ -49,13 +67,63 @@ export async function handleEvent(event: LineEvent, repo: Repo, bills: BillRepo,
   if (event.type === "follow") return [HELP];
 
   const today = bangkokDate(event.timestamp);
-  const ctx: Context = { repo, bills, userId, eventId: event.webhookEventId, timestamp: event.timestamp, now, today, web };
+  const ctx: Context = { ...services, userId, eventId: event.webhookEventId, timestamp: event.timestamp, now, today };
   const message = await respond(event, ctx);
   if (!message) return [];
   if (!event.replyToken) return [message];
 
-  const missed = await bills.takeMissedReminder(userId, today, now);
-  return missed.length > 0 ? [message, billListMessage("เตือนจ่ายบิล", missed, today)] : [message];
+  // ทุกอย่างที่แนบไปกับการตอบกลับไม่นับโควตา push (LINE รับได้ไม่เกิน 5 ข้อความต่อครั้ง)
+  const [notices, missed, recap, quickReply] = await Promise.all([
+    money.takeNotices(userId),
+    bills.takeMissedReminder(userId, today, now).then((due) => (due ? dueMessages(bills, money, userId, today) : [])),
+    money.claimRecap(userId, today.slice(0, 7)).then((first) => (first ? monthlyRecap(ctx) : null)),
+    quickReplies(ctx),
+  ]);
+  const messages: LineMessage[] = [
+    message,
+    ...(notices.length > 0 ? [text(notices.join("\n"))] : []),
+    ...missed,
+    ...(recap ? [recap] : []),
+  ].slice(0, 5);
+  // LINE แสดงปุ่มลัดของข้อความสุดท้ายเท่านั้น
+  if (quickReply) messages[messages.length - 1] = { ...messages.at(-1)!, quickReply };
+  return messages;
+}
+
+const monthBefore = (date: string, by: number) => dateInMonth(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - by, 1);
+
+async function compareLastMonth(ctx: Context) {
+  const of = async (date: string) => {
+    const month = date.slice(0, 7);
+    return { month: date, summary: await ctx.repo.summarize(ctx.userId, `${month}-01`, `${month}-31`) };
+  };
+  return Promise.all([of(monthBefore(ctx.today, 1)), of(monthBefore(ctx.today, 2))]);
+}
+
+/** ข้อความแรกของเดือน: เดือนก่อนเทียบกับเดือนก่อนหน้า ไม่ส่งถ้าเดือนก่อนไม่ได้จดอะไร */
+async function monthlyRecap(ctx: Context): Promise<LineMessage | null> {
+  const [current, previous] = await compareLastMonth(ctx);
+  return current.summary.income + current.summary.expense > 0 ? compareMessage(current, previous) : null;
+}
+
+/** ปุ่มจดซ้ำจากรายการที่จดบ่อยใน 60 วัน */
+async function quickReplies(ctx: Context): Promise<QuickReply | null> {
+  const items = (await ctx.money.frequentEntries(ctx.userId, ctx.today))
+    .map((entry) => ({ entry, message: `${entry.type === "income" ? "+" : ""}${entry.note} ${formatBaht(entry.amountSatang)}` }))
+    // ส่งกลับมาแล้วต้องอ่านได้รายการเดิม เช่น ชื่อที่ชนกับคำสั่งต้องไม่ขึ้นเป็นปุ่ม
+    .filter(({ entry, message }) => {
+      const parsed = parseMessage(message);
+      const same = parsed.kind === "entry" ? parsed : null;
+      return (
+        same?.note === entry.note && same.type === entry.type && same.amountSatang === entry.amountSatang && same.dayOffset === 0
+      );
+    })
+    .slice(0, 6)
+    .map(({ message }) => ({
+      type: "action" as const,
+      action: { type: "message" as const, label: message.length > 20 ? `${message.slice(0, 19)}…` : message, text: message },
+    }));
+  return items.length > 0 ? { items } : null;
 }
 
 async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | null> {
@@ -67,6 +135,14 @@ async function respond(event: LineEvent, ctx: Context): Promise<LineMessage | nu
     if (!id) return null;
     if (data.get("action") === "delete") {
       return text((await ctx.repo.deleteTransaction(ctx.userId, id)) ? "ลบรายการแล้ว" : "รายการนี้ถูกลบไปแล้ว");
+    }
+    if (data.get("action") === "delete-batch") {
+      const count = await ctx.repo.deleteBatch(ctx.userId, id);
+      return text(count > 0 ? `ลบแล้ว ${count} รายการ` : "รายการชุดนี้ถูกลบไปแล้ว");
+    }
+    if (data.get("action") === "repay") {
+      const loan = (await ctx.money.loans(ctx.userId)).find((l) => l.id === id);
+      return loan ? repayLoan(ctx, loan.person, null) : text("ยอดนี้เคลียร์ไปแล้ว");
     }
     if (data.get("action") === "pay") return payBill(ctx, id, null, ctx.today);
     return null;
@@ -82,16 +158,20 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
   switch (parsed.kind) {
     case "help":
       return HELP;
-    case "multi-line":
-      return text("ยังไม่ได้จด กรุณาส่งทีละรายการ เช่น กาแฟ 65");
+    case "multi-error":
+      return text(`ยังไม่ได้จดสักรายการ อ่านส่วนนี้ไม่ได้: ${parsed.line.slice(0, 100)}\n\nแต่ละบรรทัดต้องมีชื่อและยอด เช่น กาแฟ 65 ส่วนคำสั่งอื่นให้พิมพ์แยก`);
     case "invalid-amount":
       return text("ยังไม่ได้บันทึก อ่านยอดเงินไม่ได้ ลองพิมพ์ เช่น ค่าไฟ 1,200.50");
     case "summary": {
       if (parsed.period === "day") return summaryMessage(await repo.summarize(userId, today, today), "day", today, ctx.web);
-      const date =
-        parsed.period === "month" ? today : dateInMonth(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, 1);
+      const isCurrent = parsed.period === "month";
+      const date = isCurrent ? today : monthBefore(today, 1);
       const month = date.slice(0, 7);
-      return summaryMessage(await repo.summarize(userId, `${month}-01`, `${month}-31`), "month", date, ctx.web);
+      const [summary, allowance] = await Promise.all([
+        repo.summarize(userId, `${month}-01`, `${month}-31`),
+        isCurrent ? ctx.money.allowance(userId, today) : null,
+      ]);
+      return summaryMessage(summary, "month", date, ctx.web, allowance ? allowanceText(allowance) : undefined);
     }
     case "delete-last": {
       const deleted = await repo.deleteLatest(userId, ctx.eventId, now);
@@ -100,6 +180,65 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
     }
     case "entry":
       return addEntry(ctx, parsed);
+    case "multi":
+      return addEntries(ctx, parsed.entries);
+    case "allowance":
+      return allowanceMessage(await ctx.money.allowance(userId, today), today);
+    case "compare": {
+      const [current, previous] = await compareLastMonth(ctx);
+      return compareMessage(current, previous);
+    }
+
+    case "income-help":
+      return text("ยังไม่ได้ตั้งรายรับประจำ พิมพ์ชื่อ ยอด และวันที่ เช่น\n\nรายรับประจำ เงินเดือน 30000 ทุกวันที่ 25\nรายรับประจำ ค่าเช่า 6000 ทุกสิ้นเดือน");
+    case "list-incomes":
+      return incomeListMessage(await ctx.money.incomes(userId));
+    case "add-income": {
+      const { name, amountSatang, day } = parsed;
+      const categoryId = guessCategory(name, "income", await repo.listCategories(userId))?.id ?? null;
+      const first = await ctx.money.addIncome(userId, { name, amount: amountSatang, dueDay: day, categoryId }, today);
+      if (!first) return text(`มีรายรับประจำชื่อ ${name} อยู่แล้ว ถ้าจะแก้ ให้พิมพ์ ลบรายรับประจำ ${name} แล้วเพิ่มใหม่`);
+      return incomeListMessage(
+        await ctx.money.incomes(userId),
+        `${name} จะลงครั้งแรก ${formatDate(first)} เดือนไหนจดชื่อเดียวกันเองแล้ว จะไม่ลงซ้ำ`,
+      );
+    }
+    case "delete-income":
+      return text(
+        (await ctx.money.deleteIncome(userId, parsed.name))
+          ? `ลบรายรับประจำ ${parsed.name} แล้ว รายรับที่ลงไปแล้วยังอยู่`
+          : `ไม่พบรายรับประจำชื่อ ${parsed.name} พิมพ์ รายรับประจำ เพื่อดูรายชื่อ`,
+      );
+
+    case "goal-help":
+      return text("ยังไม่ได้บันทึก พิมพ์แบบนี้\n\nตั้งเป้า: เป้า เที่ยวญี่ปุ่น 20000 6 เดือน\nเก็บเงิน: ออม เที่ยวญี่ปุ่น 1000\nถอน: ถอนออม เที่ยวญี่ปุ่น 500");
+    case "list-goals":
+      return goalListMessage(await ctx.money.goals(userId), today);
+    case "add-goal":
+      return addGoal(ctx, parsed);
+    case "save-goal":
+      return saveToGoal(ctx, parsed);
+    case "delete-goal":
+      return text(
+        (await ctx.money.deleteGoal(userId, parsed.name))
+          ? `ลบเป้า ${parsed.name} พร้อมยอดที่ออมไว้แล้ว`
+          : `ไม่พบเป้าชื่อ ${parsed.name} พิมพ์ เป้า เพื่อดูรายชื่อ`,
+      );
+
+    case "loan-help":
+      return text("ยังไม่ได้บันทึก พิมพ์ชื่อและยอด เช่น\n\nบอยยืม 500\nบอยยืม 500 15/1 (เตือนวันที่ 15 ม.ค.)\nยืมแม่ 1000\nบอยคืน 200");
+    case "list-loans":
+      return loanListMessage("ยืมเงิน", await ctx.money.loans(userId), today);
+    case "add-loan":
+      return addLoan(ctx, parsed);
+    case "repay":
+      return (await repayLoan(ctx, parsed.person, parsed.amountSatang)) ?? (parsed.fallback.kind === "help" ? text(`ไม่มียอดยืมค้างกับ ${parsed.person} พิมพ์ ยืม เพื่อดูทั้งหมด`) : run(parsed.fallback, ctx));
+    case "delete-loan":
+      return text(
+        (await ctx.money.deleteLoan(userId, parsed.person))
+          ? `ลบประวัติยืมกับ ${parsed.person} แล้ว`
+          : `ไม่พบยอดยืมกับ ${parsed.person} พิมพ์ ยืม เพื่อดูทั้งหมด`,
+      );
 
     case "add-bill-help":
       return text(
@@ -175,8 +314,22 @@ async function run(parsed: ParsedMessage, ctx: Context): Promise<LineMessage | n
 
 /** ข้อความยืนยันพร้อมสถานะงบของเดือนที่รายการนั้นอยู่ */
 async function saved(ctx: Context, tx: TxView, hints: string[] = []): Promise<LineMessage> {
-  const budgets = tx.type === "expense" ? await ctx.bills.listBudgets(ctx.userId, tx.occurredOn) : [];
-  return savedMessage(tx, { budget: budgets.find((b) => b.category === tx.category), hints, web: ctx.web });
+  const [budgets, allowance] = await Promise.all([
+    tx.type === "expense" ? ctx.bills.listBudgets(ctx.userId, tx.occurredOn) : [],
+    currentAllowance(ctx, [tx]),
+  ]);
+  return savedMessage(tx, {
+    budget: budgets.find((b) => b.category === tx.category),
+    hints,
+    web: ctx.web,
+    allowance: allowance ? allowanceText(allowance) : undefined,
+  });
+}
+
+/** แสดงเฉพาะเมื่อรายการอยู่ในเดือนนี้ เพราะเดือนอื่นไม่กระทบยอดที่ใช้ได้ */
+async function currentAllowance(ctx: Context, txs: TxView[]): Promise<AllowanceDto | null> {
+  const month = ctx.today.slice(0, 7);
+  return txs.some((tx) => tx.occurredOn.startsWith(month)) ? ctx.money.allowance(ctx.userId, ctx.today) : null;
 }
 
 async function addEntry(ctx: Context, entry: Extract<ParsedMessage, { kind: "entry" }>): Promise<LineMessage> {
@@ -271,4 +424,100 @@ async function payBill(
   }
   const { tx, finished } = result;
   return saved(ctx, tx, finished ? [`จ่ายครบ ${finished} งวดแล้ว บิลนี้จะไม่เตือนอีก`] : []);
+}
+
+async function addEntries(ctx: Context, entries: Entry[]): Promise<LineMessage> {
+  const open = new Set((await ctx.bills.listBills(ctx.userId, ctx.today)).map((b) => `จ่าย${b.name}`.toLowerCase()));
+  const bill = entries.find((e) => e.note && open.has(e.note.replace(/^จ่าย\s*/, "จ่าย").toLowerCase()));
+  if (bill) return text(`ยังไม่ได้จดสักรายการ "${bill.note}" คือการจ่ายบิล ให้พิมพ์แยกเป็นข้อความเดียว บิลจะได้ปิดด้วย`);
+  const all = await ctx.repo.listCategories(ctx.userId);
+  const txs = await ctx.repo.addTransactions(
+    entries.map((entry, i) => ({
+      id: crypto.randomUUID(),
+      userId: ctx.userId,
+      type: entry.type,
+      amountSatang: entry.amountSatang,
+      categoryId: guessCategory(entry.note, entry.type, all)?.id ?? null,
+      note: entry.note,
+      occurredOn: bangkokDate(ctx.timestamp, entry.dayOffset),
+      webhookEventId: `${ctx.eventId}#${i}`,
+      createdAt: ctx.now,
+    })),
+    ctx.eventId,
+  );
+  return savedManyMessage(txs, ctx.eventId, await currentAllowance(ctx, txs));
+}
+
+/** วันในอนาคตที่ผู้ใช้พิมพ์แบบ 15/3 คืน null ถ้าไม่มีวันนั้นหรือผ่านไปแล้ว */
+function futureDate(today: string, date: DayMonth): string | null {
+  const resolved = resolveDate(today, date.day, date.month, date.year);
+  return resolved && resolved >= today ? resolved : null;
+}
+
+const BAD_DATE = "ยังไม่ได้บันทึก ไม่มีวันที่นี้ในปฏิทิน หรือผ่านไปแล้ว";
+
+async function addGoal(ctx: Context, goal: Extract<ParsedMessage, { kind: "add-goal" }>): Promise<LineMessage> {
+  const { today, userId, money } = ctx;
+  let dueDate: string | null = null;
+  if (goal.due) {
+    dueDate =
+      "months" in goal.due
+        ? dateInMonth(Number(today.slice(0, 4)), Number(today.slice(5, 7)) + goal.due.months, Number(today.slice(8)))
+        : futureDate(today, goal.due);
+    if (!dueDate) return text(BAD_DATE);
+  }
+  if (!(await money.addGoal(userId, { name: goal.name, target: goal.amountSatang, dueDate }))) {
+    return text(`มีเป้าชื่อ ${goal.name} อยู่แล้ว ถ้าจะแก้ ให้พิมพ์ ลบเป้า ${goal.name} แล้วตั้งใหม่`);
+  }
+  const added = (await money.goals(userId)).filter((g) => g.name === goal.name);
+  return goalListMessage(added, today, "ตั้งเป้าแล้ว");
+}
+
+async function saveToGoal(ctx: Context, saving: Extract<ParsedMessage, { kind: "save-goal" }>): Promise<LineMessage> {
+  const { today, userId, money } = ctx;
+  const goals = await money.goals(userId);
+  if (goals.length === 0) return goalListMessage([], today);
+  const name = saving.name?.toLowerCase();
+  const goal = name ? goals.find((g) => g.name.toLowerCase() === name) : goals.length === 1 ? goals[0] : undefined;
+  if (!goal) {
+    const list = goals.map((g) => g.name).join(", ");
+    return text(`ยังไม่ได้บันทึก ${saving.name ? `ไม่มีเป้าชื่อ ${saving.name}` : "มีหลายเป้า ระบุชื่อด้วย"}\nเป้าที่มี: ${list}`);
+  }
+  if (saving.withdraw && saving.amountSatang > goal.saved && !(await money.seen(ctx.eventId))) {
+    return text(`ถอนไม่ได้ ${goal.name} มียอดออม ${formatBaht(goal.saved)} บาท`);
+  }
+  await money.addToGoal(goal.id, saving.withdraw ? -saving.amountSatang : saving.amountSatang, today, ctx.eventId);
+  const updated = (await money.goals(userId)).filter((g) => g.id === goal.id);
+  const verb = saving.withdraw ? "ถอนแล้ว" : "ออมแล้ว";
+  return goalListMessage(updated, today, `${verb} ${formatBaht(saving.amountSatang)} บาท`);
+}
+
+async function addLoan(ctx: Context, loan: Extract<ParsedMessage, { kind: "add-loan" }>): Promise<LineMessage> {
+  const { today, userId, money } = ctx;
+  const remindOn = loan.remind ? futureDate(today, loan.remind) : null;
+  if (loan.remind && !remindOn) return text(BAD_DATE);
+  const same = (person: string) => person.toLowerCase() === loan.person.toLowerCase();
+  const opposite = (await money.loans(userId)).find((l) => same(l.person) && l.direction !== loan.direction);
+  if (opposite) {
+    const who = opposite.direction === "lent" ? `${opposite.person} ยังติดเรา` : `เรายังติด ${opposite.person}`;
+    return text(`ยังไม่ได้บันทึก ${who} ${formatBaht(opposite.remaining)} บาท เคลียร์ยอดนั้นก่อนโดยพิมพ์ คืน ${opposite.person} ตามด้วยยอด`);
+  }
+  await money.addLoan(userId, { person: loan.person, direction: loan.direction, amount: loan.amountSatang, remindOn }, today, ctx.eventId);
+  const updated = (await money.loans(userId)).filter((l) => same(l.person));
+  return loanListMessage(`จดแล้ว ${LOAN_NOTE}`, updated, today);
+}
+
+/** คืน null ถ้าไม่มียอดค้างกับคนนี้ */
+async function repayLoan(ctx: Context, person: string, amountSatang: number | null): Promise<LineMessage | null> {
+  const { today, userId, money } = ctx;
+  if (await money.seen(ctx.eventId)) return loanListMessage("ยืมเงิน", await money.loans(userId), today);
+  const find = async () => (await money.loans(userId)).find((l) => l.person.toLowerCase() === person.toLowerCase());
+  const loan = await find();
+  if (!loan) return null;
+  const amount = amountSatang ?? loan.remaining;
+  if (amount > loan.remaining) return text(`ยังไม่ได้บันทึก ยอดค้างกับ ${loan.person} เหลือ ${formatBaht(loan.remaining)} บาท`);
+  await money.repay(loan.id, amount, today, ctx.eventId);
+  const left = await find();
+  const who = loan.direction === "lent" ? `${loan.person} คืนเรา` : `เราคืน ${loan.person}`;
+  return left ? loanListMessage(`${who} ${formatBaht(amount)} บาท`, [left], today) : text(`${who} ${formatBaht(amount)} บาท ครบแล้ว`);
 }

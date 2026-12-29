@@ -40,12 +40,29 @@ export interface CategoryTotal {
   total: number;
 }
 
+/** เงินที่ใช้ได้ถึงสิ้นเดือน หน่วยสตางค์ */
+export interface AllowanceDto {
+  income: number;
+  expense: number;
+  saved: number;
+  /** ให้ยืมสุทธิ ติดลบเมื่อยืมคนอื่นมามากกว่า */
+  lent: number;
+  /** บิลที่ยังไม่จ่ายและครบกำหนดไม่เกินสิ้นเดือน */
+  bills: number;
+  variableBills: number;
+  remaining: number;
+  daysLeft: number;
+  perDay: number;
+}
+
 export interface MonthDto {
   month: string;
   income: number;
   expense: number;
   expenseByCategory: CategoryTotal[];
   incomeByCategory: CategoryTotal[];
+  /** มีเฉพาะเดือนปัจจุบันที่จดรายรับแล้ว */
+  allowance: AllowanceDto | null;
   days: { date: string; income: number; expense: number }[];
   /** 6 เดือนล่าสุดจนถึงเดือนนี้ เรียงเก่าไปใหม่ */
   trend: { month: string; income: number; expense: number }[];
