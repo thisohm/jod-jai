@@ -117,40 +117,19 @@ npm run deploy:dev
 
 ถ้า `LIFF_ID` ว่าง บอตยังใช้ได้ตามปกติ แค่ไม่มีปุ่ม แก้ไข และ ปฏิทิน
 
-## สำรองข้อมูล
+## กู้คืนข้อมูล
 
-`.github/workflows/backup.yml` ทำงานทุกวันเวลาประมาณ 02:17 น.: export D1, เข้ารหัสด้วย gpg (AES-256), ลองถอดรหัสและกู้คืนลงฐานข้อมูลเปล่า แล้วเก็บเป็น artifact ของ GitHub Actions 90 วัน
-
-ตั้งค่าครั้งแรก ที่ GitHub repo > Settings > Secrets and variables > Actions เพิ่ม 3 ตัว
-
-| Secret | ค่า |
-| --- | --- |
-| `CLOUDFLARE_API_TOKEN` | สร้างที่ Cloudflare > My Profile > API Tokens > Custom token สิทธิ์ **Account / D1 / Edit** อย่างเดียว |
-| `CLOUDFLARE_ACCOUNT_ID` | ดูได้จาก `npx wrangler whoami` |
-| `BACKUP_PASSPHRASE` | รหัสผ่านยาวที่ตั้งเอง **เก็บสำเนาไว้นอก GitHub ด้วย** ถ้าหายจะเปิดไฟล์สำรองไม่ได้ |
-
-แล้วไปที่แท็บ Actions > Backup > Run workflow เพื่อลองครั้งแรก ถ้างานล้มเหลว GitHub จะส่งอีเมลแจ้งตามการตั้งค่าของบัญชี
-
-- repo สาธารณะ: ผู้ที่ล็อกอิน GitHub โหลด artifact ได้ ข้อมูลจึงปลอดภัยเท่ากับความยาวของรหัสผ่าน แนะนำให้ตั้ง repo เป็น private และ GitHub จะหยุดงานตามเวลาเมื่อ repo ไม่มีความเคลื่อนไหว 60 วัน ต้องกดเปิดใหม่ในแท็บ Actions
-- ระหว่าง export ฐานข้อมูลจะไม่รับคำสั่งอื่นชั่วครู่ ข้อความที่ส่งมาตอนนั้น LINE จะส่งซ้ำให้ ถ้าเปิด Webhook redelivery ไว้
-
-### กู้คืน
-
-ภายใน 7 วัน ใช้ Time Travel ของ D1 ได้เลย ไม่ต้องใช้ไฟล์สำรอง (ข้อมูลหลังเวลานั้นจะหายไป)
+ไม่ได้ตั้งสำรองอัตโนมัติ ใช้ Time Travel ของ D1 ซึ่งย้อนได้ทุกนาทีใน 7 วันล่าสุด (ข้อมูลหลังเวลานั้นจะหายไป)
 
 ```sh
 npx wrangler d1 time-travel restore jod-jai-dev --timestamp=2027-01-15T09:00:00+07:00
 ```
 
-นานกว่านั้น หรือฐานข้อมูลถูกลบ: โหลด artifact จากแท็บ Actions แตก zip แล้วกู้ลงฐานข้อมูลใหม่
+ข้อมูลที่เสียหายเกิน 7 วันกู้ไม่ได้ ถ้าอยากเก็บสำเนาเอง ใช้คำสั่งนี้ ไฟล์ไม่ได้เข้ารหัส อย่าเก็บไว้ใน repo
 
 ```sh
-gpg --output restore.sql --decrypt jod-jai-dev-2027-01-15.sql.gpg
-npx wrangler d1 create jod-jai-restore
-npx wrangler d1 execute jod-jai-restore --remote --file restore.sql
+npx wrangler d1 export jod-jai-dev --remote --output ~/Documents/jod-jai-backup.sql
 ```
-
-ตรวจข้อมูลแล้วค่อยเปลี่ยน `database_id` ใน `wrangler.jsonc` และ deploy
 
 ## Rich Menu
 
